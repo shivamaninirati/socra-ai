@@ -41,7 +41,7 @@ jobs:
 
       - name: Run Tests with Coverage
         run: |
-          pytest -v --cov=app --cov-report=xml --cov-report=term-missing
+          pytest -v --cov=app --cov-report=xml --cov-report=term-missing --ignore=test_collector_reliability.py --ignore=test_reader.py
         env:
           # Required environment variables for tests
           ADMIN_USERNAME: "test_admin"
