@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.collector.event_store import event_store
 from app.storage.sqlite_storage import sqlite_storage
@@ -92,7 +92,7 @@ class StorageManager:
     # Events
     # ------------------------------------------------------------------
 
-    def add_event(self, event: Dict[str, Any]) -> None:
+    def add_event(self, event: dict[str, Any]) -> bool:
         """Add an event to the live store and enqueue it for SQLite persistence."""
         try:
             self.live_store.add_event(event)
@@ -100,13 +100,20 @@ class StorageManager:
             logger.exception("[StorageManager] Live storage write failure")
 
         try:
-            save_success = self.history_store.save_event(event)
+            save_success = self.history_store.save_event(event, block=True, timeout=5.0)
             if not save_success:
-                logger.warning("[StorageManager] History store rejected event (queue full)")
+                logger.error(
+                    "[StorageManager] History write queue saturation prevented persistence"
+                )
+                self.invalidate_cache()
+                return False
         except Exception:
             logger.exception("[StorageManager] History storage write failure")
+            self.invalidate_cache()
+            return False
 
         self.invalidate_cache()
+        return True
 
     def get_live_events(self):
         """Return live events, or an empty list if the live store is unavailable."""
@@ -133,7 +140,7 @@ class StorageManager:
         return self.get_live_events()
 
     @staticmethod
-    def _event_fingerprint(event: Any) -> Optional[str]:
+    def _event_fingerprint(event: Any) -> str | None:
         """Read a fingerprint safely from an event, if one exists."""
         if not isinstance(event, dict):
             return None
@@ -206,8 +213,8 @@ class StorageManager:
     def create_notification(
         self,
         user_id: Any,
-        event_data: Dict[str, Any],
-        fingerprint: Optional[str] = None,
+        event_data: dict[str, Any],
+        fingerprint: str | None = None,
     ) -> bool:
         """Enqueue a notification only for a genuine HIGH or CRITICAL event.
 
@@ -232,9 +239,7 @@ class StorageManager:
                 )
                 return False
 
-            accepted = self.history_store.create_notification(
-                user_id, event_data, fingerprint
-            )
+            accepted = self.history_store.create_notification(user_id, event_data, fingerprint)
             if not accepted:
                 logger.warning(
                     "[StorageManager] Notification write was not accepted by the storage queue"

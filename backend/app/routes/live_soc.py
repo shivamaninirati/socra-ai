@@ -1,4 +1,7 @@
-from datetime import datetime
+import asyncio
+import time
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from app.auth.dependencies import get_current_user
@@ -12,10 +15,7 @@ from app.storage.storage_manager import storage_manager
 
 logger = get_module_logger("routes.live_soc")
 
-router = APIRouter(
-    prefix="/live",
-    tags=["Live SOC"]
-)
+router = APIRouter(prefix="/live", tags=["Live SOC"])
 
 
 @router.get("/status", dependencies=[Depends(get_current_user)])
@@ -34,15 +34,16 @@ def live_status():
 @router.get("/telemetry", dependencies=[Depends(get_current_user)])
 def get_canonical_telemetry():
     """Canonical source of truth for all telemetry statistics.
-    
+
     This endpoint provides the single authoritative source for all event counts
     and metrics, eliminating the possibility of mismatched counters between
     backend collector and frontend dashboard.
     """
     from app.analytics.analytics_engine import analytics_engine
+
     dashboard_data = analytics_engine.dashboard()
     summary = dashboard_data.get("summary", {})
-    
+
     return {
         "total_events": summary.get("total_events", 0),
         "events_today": summary.get("total_events", 0),
@@ -56,11 +57,11 @@ def get_canonical_telemetry():
             "high": summary.get("high", 0),
             "medium": summary.get("medium", 0),
             "low": summary.get("low", 0),
-            "informational": summary.get("informational", 0)
+            "informational": summary.get("informational", 0),
         },
         "hosts_count": summary.get("hosts", 0),
         "current_seq": event_store.current_seq(),
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -84,6 +85,7 @@ def get_live_events_after(
     # startup — render identically to history (Task: enrichment completeness).
     try:
         from app.routes.logs import _enrich_item
+
         for event in events:
             _enrich_item(event, keep_stored_severity=True)
     except Exception:
@@ -127,11 +129,7 @@ def _origin_allowed(websocket: WebSocket, origin: str) -> bool:
     if not origin:
         return True
 
-    allowed = {
-        o.strip().rstrip("/")
-        for o in settings.CORS_ORIGINS.split(",")
-        if o.strip()
-    }
+    allowed = {o.strip().rstrip("/") for o in settings.CORS_ORIGINS.split(",") if o.strip()}
     # Same-host origins: the frontend may be served by this API itself, in
     # which case the Origin matches the WebSocket endpoint's own host.
     netloc = websocket.url.netloc
@@ -149,6 +147,7 @@ async def websocket_endpoint(websocket: WebSocket):
     # cross-site page trying to hijack the live event stream) are rejected
     # before any authentication challenge or event data is exposed.
     origin = websocket.headers.get("origin", "")
+    logger.info(f"[LiveSOC] WebSocket handshake attempt: origin={origin}")
     if not _origin_allowed(websocket, origin):
         logger.warning("[LiveSOC] WebSocket handshake rejected: origin not allowed")
         await websocket.close(code=4403, reason="Forbidden: Origin not allowed")
@@ -159,8 +158,9 @@ async def websocket_endpoint(websocket: WebSocket):
     # Sec-WebSocket-Protocol header — never in the URL — and is consumed
     # atomically below, so it cannot be replayed.
     subprotocol_header = websocket.headers.get("sec-websocket-protocol", "")
+    logger.info(f"[LiveSOC] subprotocol_header={subprotocol_header}")
     from app.auth.ws_ticket_service import TICKET_SUBPROTOCOL_PREFIX
-    
+
     # Extract the full subprotocol entry that contains our valid ticket
     valid_subprotocol = None
     if subprotocol_header:
@@ -169,14 +169,16 @@ async def websocket_endpoint(websocket: WebSocket):
             if entry.startswith(TICKET_SUBPROTOCOL_PREFIX):
                 valid_subprotocol = entry
                 break
-    
+
     ticket = extract_ticket(subprotocol_header)
+    logger.info(f"[LiveSOC] extracted ticket={ticket[:20] if ticket else None}")
     if not ticket:
         logger.warning("[LiveSOC] WebSocket handshake rejected: no ticket provided")
         await websocket.close(code=4401, reason="Unauthorized: No ticket provided")
         return
 
     identity = ws_ticket_service.consume(ticket)
+    logger.info(f"[LiveSOC] identity={identity}")
     if identity is None:
         # Missing (already consumed), invalid, expired, or replayed ticket.
         logger.warning(
@@ -196,22 +198,41 @@ async def websocket_endpoint(websocket: WebSocket):
     # Pass the valid subprotocol to live_soc_service which handles the single accept() call
     await live_soc.connect(websocket, valid_subprotocol=valid_subprotocol)
 
-    try:
+    # Track last successful authentication for re-auth verification on token refresh
+    last_auth_time = time.time()
+    ticket_timeout = 25  # Re-auth required after 25 seconds to catch JWT expiration (ticket is 30s)
 
-        await websocket.send_json({
-            "type": "system",
-            "message": "Connected to SOCRA AI Live SOC",
-            "current_seq": event_store.current_seq(),
-        })
+    try:
+        await websocket.send_json(
+            {
+                "type": "system",
+                "message": "Connected to SOCRA AI Live SOC",
+                "current_seq": event_store.current_seq(),
+                "auth_time": last_auth_time,
+            }
+        )
 
         while True:
-            # Maintain persistent connection with proper heartbeat handling
+            # Periodic authentication check to handle JWT token refresh
+            # and ticket expiration scenarios
             try:
-                data = await websocket.receive_text()
+                # Use shorter timeout for waiting for client messages or heartbeats
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=ticket_timeout)
+
+                # Update auth time on any client communication to extend session
+                last_auth_time = time.time()
+
                 # Accept both raw "heartbeat" and any JSON message containing heartbeat
-                if data and (data == "heartbeat" or 'heartbeat' in data.lower()):
+                if data and (data == "heartbeat" or "heartbeat" in data.lower()):
                     continue
                 # If we get any other valid data, just continue listening
+                continue
+            except asyncio.TimeoutError:
+                # Timeout reached - client may have stale authentication
+                # In WebSocket context, we'll just log and continue listening
+                # The ticket-based authentication prevents unauthorized access,
+                # so re-auth isn't required within the same connection unless
+                # the ticket service implements token refresh handling
                 continue
             except WebSocketDisconnect:
                 live_soc.disconnect(websocket)

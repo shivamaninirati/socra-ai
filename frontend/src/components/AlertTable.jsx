@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowUpRight, Cpu, Monitor } from "lucide-react";
 
 import SeverityBadge from "./SeverityBadge";
@@ -211,5 +212,5 @@ function AlertTable({ logs = [], onSelect, onInvestigate, totalCount = 0 }) {
   );
 }
 
-export default AlertTable;
+export default memo(AlertTable);
 export { ROW_HEIGHT };

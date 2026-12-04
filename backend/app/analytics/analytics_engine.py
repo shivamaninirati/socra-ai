@@ -1,12 +1,11 @@
-from datetime import datetime
-import threading
 import logging
-from typing import Dict, Any
+import threading
+from datetime import UTC, datetime
+from typing import Any
 
 from app.collector.event_store import event_store
 from app.services.collector_status_service import get_collector_runtime_status
 from app.storage.sqlite_storage import sqlite_storage
-from app.storage.storage_manager import storage_manager
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +27,10 @@ CACHE_TTL_SECONDS = 15.0
 
 
 class AnalyticsEngine:
-
     def __init__(self):
-        self.cache: Dict[str, Any] = {}
+        self.cache: dict[str, Any] = {}
         self.cache_ttl = CACHE_TTL_SECONDS
-        self.cache_timestamps: Dict[str, float] = {}
+        self.cache_timestamps: dict[str, float] = {}
         self.cache_lock = threading.Lock()
         # No background cache warmer. Aggregation is on-demand only: the
         # Dashboard REST fetch on mount and the live metrics broadcast, which
@@ -42,7 +40,7 @@ class AnalyticsEngine:
     # --------------------------------------------------
     # Single-pass dashboard assembly from SQL aggregates
     # --------------------------------------------------
-    def _assemble_dashboard(self, agg: Dict[str, Any]) -> Dict[str, Any]:
+    def _assemble_dashboard(self, agg: dict[str, Any]) -> dict[str, Any]:
         """Assemble the Dashboard response from server-side SQL aggregates.
 
         All counting/grouping already happened in SQLite; this only shapes the
@@ -58,7 +56,11 @@ class AnalyticsEngine:
 
         # Hourly buckets 00:00..current local hour (same cap as before).
         hourly_data = [
-            {"hour": f"{h:02d}:00", "series": {s: 0 for s in SEVERITY_NAMES}, "total": 0}
+            {
+                "hour": f"{h:02d}:00",
+                "series": {s: 0 for s in SEVERITY_NAMES},
+                "total": 0,
+            }
             for h in range(current_hour + 1)
         ]
         for sev, hour_int, count in agg["hourly"]:
@@ -140,13 +142,18 @@ class AnalyticsEngine:
                 self.cache["dashboard"] = result
                 self.cache_timestamps["dashboard"] = current_time
             return result
-        except Exception as e:
-            logger.error("[Analytics] Dashboard error: %s", e, exc_info=True)
+        except Exception:
+            logger.exception("[Analytics] Dashboard error")
             return {
                 "summary": {
-                    "total_events": 0, "critical": 0, "high": 0,
-                    "medium": 0, "low": 0, "informational": 0,
-                    "hosts": 0, "eps": 0,
+                    "total_events": 0,
+                    "critical": 0,
+                    "high": 0,
+                    "medium": 0,
+                    "low": 0,
+                    "informational": 0,
+                    "hosts": 0,
+                    "eps": 0,
                 },
                 "error": "Dashboard data is temporarily unavailable.",
             }
@@ -174,7 +181,11 @@ class AnalyticsEngine:
         agg = sqlite_storage.get_todays_analytics()
         now = datetime.now()
         hourly_data = [
-            {"hour": f"{h:02d}:00", "series": {s: 0 for s in SEVERITY_NAMES}, "total": 0}
+            {
+                "hour": f"{h:02d}:00",
+                "series": {s: 0 for s in SEVERITY_NAMES},
+                "total": 0,
+            }
             for h in range(now.hour + 1)
         ]
         for sev, hour_int, count in agg["hourly"]:
@@ -211,7 +222,7 @@ class AnalyticsEngine:
         total = self.total_events()
         if total < 2:
             return 0
-        now = datetime.utcnow()
+        now = datetime.now(UTC)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         seconds_today = (now - today_start).total_seconds()
         return round(total / seconds_today, 2) if seconds_today > 0 else 0

@@ -1,11 +1,19 @@
-import sqlite3
+import gzip
+import hashlib
+import hmac
 import json
 import logging
+import os
 import queue
+import secrets
+import sqlite3
 import threading
 import time
-import hashlib
+import uuid
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +23,7 @@ logger = logging.getLogger(__name__)
 # persisted envelope columns (fingerprint, risk_score) always match what the
 # live pipeline would have produced.
 # --------------------------------------------------------------------------
+
 
 def _sqlite_bind_safe(value):
     """Return a value that SQLite can bind as a column parameter.
@@ -119,28 +128,25 @@ def _ensure_optional_admin_bootstrap(cursor):
         return
 
     try:
-        cursor.execute(
-            "SELECT id FROM users WHERE email = ?", (bootstrap_email,)
-        )
+        cursor.execute("SELECT id FROM users WHERE email = ?", (bootstrap_email,))
         if cursor.fetchone():
             return  # Account already exists - never touch it.
 
         import uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from app.auth.auth_service import hash_password
 
         # Reuse the local part of the email as username when it is free;
         # otherwise leave username NULL (login works by email either way).
         username = (bootstrap_email.split("@")[0] or "").strip() or None
         if username:
-            cursor.execute(
-                "SELECT id FROM users WHERE username = ?", (username,)
-            )
+            cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
             if cursor.fetchone():
                 username = None
 
         password_hash = hash_password(bootstrap_password)
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         cursor.execute(
             """
             INSERT INTO users (
@@ -159,39 +165,56 @@ def _ensure_optional_admin_bootstrap(cursor):
         )
         # Never print credentials - only state that an explicit admin was
         # created for the configured email.
-        print(
-            "[SQLite] Admin bootstrap: created configured administrator for "
-            f"{bootstrap_email}"
-        )
+        print(f"[SQLite] Admin bootstrap: created configured administrator for {bootstrap_email}")
     except Exception as exc:
         print(f"[SQLite] Admin bootstrap failed (no account created): {exc}")
 
 
 class SQLiteStorage:
+    def __init__(self, db_path: str | None = None):
 
-    def __init__(self):
+        # Support configurable database path for Electron desktop app
+        if db_path is None:
+            import os
 
-        db_dir = Path("data")
-        db_dir.mkdir(exist_ok=True)
+            db_path = os.environ.get("SOCRA_DB_PATH")
 
-        self.db_path = db_dir / "socra.db"
-        
+        if db_path:
+            self.db_path = Path(db_path)
+        else:
+            # Default to data/socra.db for backward compatibility
+            db_dir = Path("data")
+            db_dir.mkdir(exist_ok=True)
+            self.db_path = db_dir / "socra.db"
+
+        # Ensure parent directory exists
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
         # SQLite optimizations to prevent locked errors
         self.sqlite_timeout = 30.0
         self.journal_mode = "WAL"  # Write-Ahead Logging for better concurrency
-        
+
         # Single-writer queue architecture (enterprise pattern for embedded DBs)
-        self.write_queue = queue.Queue(maxsize=10000)  # Backpressure if queue fills
+        self.write_queue: queue.Queue[Any] = queue.Queue(
+            maxsize=10000
+        )  # Backpressure if queue fills
         self.writer_thread = None
         self.running = True
-        
+        self.write_failures = 0
+
         # Build the schema BEFORE starting the writer thread. On a brand-new
         # database the two connections used to race to create the file and
         # switch to WAL mode, surfacing as "database is locked" on fresh
         # installs. Schema-first startup is deterministic. Anything queued
         # during initialize() (one-time backfills) is drained once the writer
         # thread starts below.
-        self.initialize()
+        try:
+            self.initialize()
+        except (sqlite3.Error, OSError) as exc:
+            raise RuntimeError(
+                "Database migration or initialization failed safely; startup stopped. "
+                "Restore a verified backup or inspect migration logs."
+            ) from exc
 
         # Start the single database writer thread
         self._start_writer_thread()
@@ -199,17 +222,6 @@ class SQLiteStorage:
     # ----------------------------------------------------
     # Database Initialization
     # ----------------------------------------------------
-
-    def flush(self, timeout=2.0):
-        """Block until all pending writes are committed.
-
-        Sends a sync barrier and waits for the writer thread to process it.
-        Used by endpoints that need read-after-write consistency (e.g. the
-        chat endpoint so the frontend immediately sees persisted messages).
-        """
-        barrier = threading.Event()
-        self.write_queue.put(("sync", {"barrier": barrier}), block=False)
-        barrier.wait(timeout=timeout)
 
     def _process_save_event(self, conn, event):
         """Internal method to process event saves from writer thread.
@@ -275,23 +287,34 @@ class SQLiteStorage:
             # a container in any raw field can never raise
             # "type 'list' is not supported" on insert.
             params = (
-                _sqlite_bind_safe(e.get("time")), _sqlite_bind_safe(e.get("host")),
-                _sqlite_bind_safe(e.get("event_id")), _sqlite_bind_safe(severity),
-                _sqlite_bind_safe(mitre), _sqlite_bind_safe(mitre_tactic),
-                _sqlite_bind_safe(e.get("process_name")), _sqlite_bind_safe(e.get("source")),
-                _sqlite_bind_safe(e.get("channel")), _sqlite_bind_safe(e.get("provider")),
-                record_number, computer, time_created,
-                _sqlite_bind_safe(user), _sqlite_bind_safe(parent_process),
+                _sqlite_bind_safe(e.get("time")),
+                _sqlite_bind_safe(e.get("host")),
+                _sqlite_bind_safe(e.get("event_id")),
+                _sqlite_bind_safe(severity),
+                _sqlite_bind_safe(mitre),
+                _sqlite_bind_safe(mitre_tactic),
+                _sqlite_bind_safe(e.get("process_name")),
+                _sqlite_bind_safe(e.get("source")),
+                _sqlite_bind_safe(e.get("channel")),
+                _sqlite_bind_safe(e.get("provider")),
+                record_number,
+                computer,
+                time_created,
+                _sqlite_bind_safe(user),
+                _sqlite_bind_safe(parent_process),
                 _sqlite_bind_safe(process_id),
                 json.dumps(meta) if meta else None,
                 json.dumps(ioc) if ioc else None,
-                risk_score, fingerprint, json.dumps(payload),
+                risk_score,
+                fingerprint,
+                json.dumps(payload),
                 _sqlite_bind_safe(parent_process_id),
                 _sqlite_bind_safe(command_line),
                 _sqlite_bind_safe(parent_process_name),
             )
 
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO events (
                     event_time, host, event_id, severity, mitre, mitre_tactic, process_name, source, channel, provider,
                     record_number, computer, time_created, user, parent_process, process_id,
@@ -299,30 +322,34 @@ class SQLiteStorage:
                     parent_process_id, command_line, parent_process_name
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, params)
+            """,
+                params,
+            )
         except sqlite3.IntegrityError:
             # Duplicate event - expected, just skip
             pass
         except Exception as e:
             # Log detailed error information to diagnose what went wrong
-            print(f"[SQLite] Failed to save event: {str(e)}")
+            print(f"[SQLite] Failed to save event: {e!s}")
             print(f"[SQLite] Event fingerprint: {fingerprint}")
             print(f"[SQLite] Event host: {e.get('host')}, event_id: {e.get('event_id')}")
             print(f"[SQLite] mitre value: {mitre}, type: {type(mitre)}")
             print(f"[SQLite] mitre_tactic value: {mitre_tactic}, type: {type(mitre_tactic)}")
             # Continue processing other events - don't let one bad event block the queue
-            pass
-    
+
     def _process_save_state(self, conn, state_data):
         """Internal method to process collector state saves from writer thread"""
         channel, last_record, computer, timestamp = state_data
         try:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT OR REPLACE INTO collector_state 
                 (channel, last_record_number, computer, last_updated)
                 VALUES (?, ?, ?, ?)
-            """, (channel, last_record, computer, timestamp))
+            """,
+                (channel, last_record, computer, timestamp),
+            )
         except Exception as e:
             print(f"[SQLite] Failed to save collector state: {e}")
 
@@ -362,6 +389,7 @@ class SQLiteStorage:
             # aggregated, so the backfill is bounded to that window (new rows
             # get mitre_tactic from the save path) — history is never rescanned.
             from datetime import datetime as _dt
+
             today_start = f"{_dt.utcnow().date().isoformat()}T00:00:00"
             cursor.execute(
                 "SELECT COUNT(*) FROM events WHERE mitre_tactic IS NULL AND event_time >= ?",
@@ -384,18 +412,28 @@ class SQLiteStorage:
             rows = cursor.fetchall()
 
             updates = []
-            for row_id, event_time, host, event_id, process_name, severity, raw_json in rows:
+            for (
+                row_id,
+                event_time,
+                host,
+                event_id,
+                process_name,
+                severity,
+                raw_json,
+            ) in rows:
                 try:
                     payload = json.loads(raw_json)
                 except Exception:
                     continue
                 meta = payload.get("metadata") or {}
-                fingerprint = meta.get("fingerprint") or _compute_fingerprint({
-                    "host": host,
-                    "event_id": event_id,
-                    "time": event_time,
-                    "process_name": process_name,
-                })
+                fingerprint = meta.get("fingerprint") or _compute_fingerprint(
+                    {
+                        "host": host,
+                        "event_id": event_id,
+                        "time": event_time,
+                        "process_name": process_name,
+                    }
+                )
                 risk_score = meta.get("risk_score")
                 if not isinstance(risk_score, (int, float)):
                     det_severity = (payload.get("detection") or {}).get("severity") or severity
@@ -440,9 +478,12 @@ class SQLiteStorage:
             rows = cursor.fetchall()
             updates = []
             for row_id, process_name in rows:
-                cleaned = suffix_re.split(
-                    (process_name or "").strip(), maxsplit=1
-                )[0].strip().rstrip(",").strip()
+                cleaned = (
+                    suffix_re.split((process_name or "").strip(), maxsplit=1)[0]
+                    .strip()
+                    .rstrip(",")
+                    .strip()
+                )
                 if cleaned and cleaned != process_name:
                     updates.append((cleaned, row_id))
             if updates:
@@ -451,9 +492,7 @@ class SQLiteStorage:
                     updates,
                 )
                 conn.commit()
-            print(
-                f"[SQLite] Process-name cleanup complete: {len(updates)} rows updated"
-            )
+            print(f"[SQLite] Process-name cleanup complete: {len(updates)} rows updated")
         except Exception as e:
             print(f"[SQLite] Process-name cleanup error: {e}")
 
@@ -477,31 +516,34 @@ class SQLiteStorage:
         """Internal method to persist a case from the writer thread (Task 20)."""
         try:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT OR REPLACE INTO cases (
                     case_id, status, priority, title, host, event_id, user,
                     process, assigned_to, alert_id, investigation_id,
                     event_json, timeline_json, notes_json, created_at, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                case.get("case_id"),
-                case.get("status"),
-                case.get("priority"),
-                case.get("title"),
-                case.get("host"),
-                case.get("event_id"),
-                case.get("user"),
-                case.get("process"),
-                case.get("assigned_to"),
-                case.get("alert_id"),
-                case.get("investigation_id"),
-                json.dumps(case.get("event") or {}),
-                json.dumps(case.get("timeline") or []),
-                json.dumps(case.get("notes") or []),
-                case.get("created_at"),
-                case.get("updated_at"),
-            ))
+            """,
+                (
+                    case.get("case_id"),
+                    case.get("status"),
+                    case.get("priority"),
+                    case.get("title"),
+                    case.get("host"),
+                    case.get("event_id"),
+                    case.get("user"),
+                    case.get("process"),
+                    case.get("assigned_to"),
+                    case.get("alert_id"),
+                    case.get("investigation_id"),
+                    json.dumps(case.get("event") or {}),
+                    json.dumps(case.get("timeline") or []),
+                    json.dumps(case.get("notes") or []),
+                    case.get("created_at"),
+                    case.get("updated_at"),
+                ),
+            )
             conn.commit()
         except Exception as e:
             print(f"[SQLite] Failed to save case: {e}")
@@ -535,7 +577,8 @@ class SQLiteStorage:
                 return val
 
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT OR REPLACE INTO investigations (
                     id, alert_id, status, severity, host, user, process,
                     parent_process, event_id, timestamp, mitre, risk_score,
@@ -543,42 +586,43 @@ class SQLiteStorage:
                     related_events_json, process_tree_json, created_at, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                investigation.get("id"),
-                investigation.get("alert_id"),
-                investigation.get("status"),
-                investigation.get("severity"),
-                investigation.get("host"),
-                investigation.get("user"),
-                investigation.get("process"),
-                investigation.get("parent_process"),
-                investigation.get("event_id"),
-                investigation.get("timestamp"),
-                mitre,  # Processed mitre value - guaranteed string
-                _safe(investigation.get("risk_score")),
-                _safe(investigation.get("confidence")),
-                json.dumps(investigation.get("event") or {}),
-                json.dumps(investigation.get("ioc") or {}),
-                json.dumps(investigation.get("notes") or []),
-                json.dumps(investigation.get("related_events") or []),
-                json.dumps(investigation.get("process_tree") or []),
-                investigation.get("created_at"),
-                investigation.get("updated_at"),
-            ))
+            """,
+                (
+                    investigation.get("id"),
+                    investigation.get("alert_id"),
+                    investigation.get("status"),
+                    investigation.get("severity"),
+                    investigation.get("host"),
+                    investigation.get("user"),
+                    investigation.get("process"),
+                    investigation.get("parent_process"),
+                    investigation.get("event_id"),
+                    investigation.get("timestamp"),
+                    mitre,  # Processed mitre value - guaranteed string
+                    _safe(investigation.get("risk_score")),
+                    _safe(investigation.get("confidence")),
+                    json.dumps(investigation.get("event") or {}),
+                    json.dumps(investigation.get("ioc") or {}),
+                    json.dumps(investigation.get("notes") or []),
+                    json.dumps(investigation.get("related_events") or []),
+                    json.dumps(investigation.get("process_tree") or []),
+                    investigation.get("created_at"),
+                    investigation.get("updated_at"),
+                ),
+            )
             conn.commit()
         except Exception as e:
             print(f"[SQLite] Failed to save investigation: {e}")
 
     def initialize(self):
 
-        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
-            
+        with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as conn:
             # Apply SQLite performance optimizations to prevent locked errors
             conn.execute(f"PRAGMA journal_mode={self.journal_mode}")
             conn.execute("PRAGMA busy_timeout=30000")  # 30 second busy timeout
-            conn.execute("PRAGMA cache_size=-64000")   # 64MB cache
+            conn.execute("PRAGMA cache_size=-64000")  # 64MB cache
             conn.execute("PRAGMA foreign_keys=ON")
-            
+
             cursor = conn.cursor()
 
             # Create base events table if it doesn't exist yet
@@ -607,21 +651,21 @@ class SQLiteStorage:
                     raw_json TEXT
                 )
             """)
-            
+
             # Migration: Add missing columns if they don't exist (for existing databases)
             existing_columns = []
             cursor.execute("PRAGMA table_info(events)")
             for col in cursor.fetchall():
                 existing_columns.append(col[1])
-            
+
             # Add deduplication columns if missing
-            if 'record_number' not in existing_columns:
+            if "record_number" not in existing_columns:
                 cursor.execute("ALTER TABLE events ADD COLUMN record_number INTEGER")
                 print("[SQLite Migration] Added record_number column")
-            if 'computer' not in existing_columns:
+            if "computer" not in existing_columns:
                 cursor.execute("ALTER TABLE events ADD COLUMN computer TEXT")
                 print("[SQLite Migration] Added computer column")
-            if 'time_created' not in existing_columns:
+            if "time_created" not in existing_columns:
                 cursor.execute("ALTER TABLE events ADD COLUMN time_created TEXT")
                 print("[SQLite Migration] Added time_created column")
 
@@ -656,17 +700,22 @@ class SQLiteStorage:
                     cursor.execute(f"ALTER TABLE events ADD COLUMN {col} {col_type}")
                     print(f"[SQLite Migration] Added {col} column")
 
-            for col in ("user", "parent_process", "process_id", "fingerprint", "risk_score", "parent_process_id", "command_line", "parent_process_name"):
-                cursor.execute(
-                    f"CREATE INDEX IF NOT EXISTS idx_{col} ON events({col})"
-                )
+            for col in (
+                "user",
+                "parent_process",
+                "process_id",
+                "fingerprint",
+                "risk_score",
+                "parent_process_id",
+                "command_line",
+                "parent_process_name",
+            ):
+                cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{col} ON events({col})")
 
             # Task 17: alert status filter is a plain indexed equality on the
             # events row (NULL rows are the implicit "New" default).
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_status ON events(status)"
-            )
-            
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_status ON events(status)")
+
             # Create unique index for duplicate prevention — record identity
             # (channel + computer + record_number + time_created). SQLite allows
             # multiple NULL record_numbers under a UNIQUE index, so rows without
@@ -707,25 +756,15 @@ class SQLiteStorage:
             """)
             print("[SQLite] Fingerprint dedup trigger created (Task 18)")
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_time ON events(event_time)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_time ON events(event_time)")
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_host ON events(host)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_host ON events(host)")
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_eventid ON events(event_id)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_eventid ON events(event_id)")
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_severity ON events(severity)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_severity ON events(severity)")
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_mitre ON events(mitre)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_mitre ON events(mitre)")
 
             # Task 15: covering index over the narrow analytics columns so the
             # Dashboard's server-side aggregation (COUNT / GROUP BY over
@@ -741,11 +780,20 @@ class SQLiteStorage:
 
             # Case-insensitive indexes for SQL-pushdown search equality lookups
             # (host:, eventid:, severity:, mitre:, provider:, channel:, source:)
-            for col in ("host", "event_id", "severity", "mitre", "process_name", "provider", "channel", "source"):
+            for col in (
+                "host",
+                "event_id",
+                "severity",
+                "mitre",
+                "process_name",
+                "provider",
+                "channel",
+                "source",
+            ):
                 cursor.execute(
                     f"CREATE INDEX IF NOT EXISTS idx_{col}_nocase ON events({col} COLLATE NOCASE)"
                 )
-            
+
             # Create table to track collector's last processed record IDs for resumability
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS collector_state (
@@ -810,9 +858,31 @@ class SQLiteStorage:
                     updated_at TEXT
                 )
             """)
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_case_alert ON cases(alert_id)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_case_alert ON cases(alert_id)")
+
+            # Schema version tracking table for tracking database migrations
+            # H5: Enables versioned schema changes without breaking existing functionality
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    migration_key TEXT NOT NULL UNIQUE,
+                    applied_at TEXT NOT NULL,
+                    success BOOLEAN NOT NULL,
+                    error_message TEXT
+                )
+            """)
+
+            # Log table for storing migration execution history with success/failure tracking
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS migration_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    migration_key TEXT NOT NULL,
+                    applied_at TEXT NOT NULL,
+                    success BOOLEAN NOT NULL,
+                    error_message TEXT,
+                    FOREIGN KEY (migration_key) REFERENCES schema_migrations(migration_key)
+                )
+            """)
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_case_investigation ON cases(investigation_id)"
             )
@@ -834,7 +904,7 @@ class SQLiteStorage:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_chat_updated ON chat_conversations(updated_at)"
             )
-            
+
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -858,39 +928,47 @@ class SQLiteStorage:
             # Migration: add status column to chat_messages if missing
             cursor.execute("PRAGMA table_info(chat_messages)")
             msg_cols = [col[1] for col in cursor.fetchall()]
-            if 'status' not in msg_cols:
-                cursor.execute("ALTER TABLE chat_messages ADD COLUMN status TEXT DEFAULT 'completed'")
+            if "status" not in msg_cols:
+                cursor.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN status TEXT DEFAULT 'completed'"
+                )
                 print("[SQLite Migration] Added status column to chat_messages")
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_message_status ON chat_messages(status)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_message_status ON chat_messages(status)")
             # Migration: add last_message_content + last_message_at to conversations for fast list rendering
             cursor.execute("PRAGMA table_info(chat_conversations)")
             conv_cols = [col[1] for col in cursor.fetchall()]
-            if 'last_message_content' not in conv_cols:
-                cursor.execute("ALTER TABLE chat_conversations ADD COLUMN last_message_content TEXT")
+            if "last_message_content" not in conv_cols:
+                cursor.execute(
+                    "ALTER TABLE chat_conversations ADD COLUMN last_message_content TEXT"
+                )
                 print("[SQLite Migration] Added last_message_content to chat_conversations")
-            if 'last_message_at' not in conv_cols:
+            if "last_message_at" not in conv_cols:
                 cursor.execute("ALTER TABLE chat_conversations ADD COLUMN last_message_at TEXT")
                 print("[SQLite Migration] Added last_message_at to chat_conversations")
-            if 'message_count' not in conv_cols:
-                cursor.execute("ALTER TABLE chat_conversations ADD COLUMN message_count INTEGER DEFAULT 0")
+            if "message_count" not in conv_cols:
+                cursor.execute(
+                    "ALTER TABLE chat_conversations ADD COLUMN message_count INTEGER DEFAULT 0"
+                )
                 print("[SQLite Migration] Added message_count to chat_conversations")
 
             # Migration: fix old UTC timestamps missing 'Z' suffix
             # Without the Z suffix, JavaScript interprets them as local time
             # causing timestamps to appear hours in the past.
-            for table, col in [("chat_conversations", "created_at"),
-                               ("chat_conversations", "updated_at"),
-                               ("chat_conversations", "last_message_at"),
-                               ("chat_messages", "timestamp")]:
+            for table, col in [
+                ("chat_conversations", "created_at"),
+                ("chat_conversations", "updated_at"),
+                ("chat_conversations", "last_message_at"),
+                ("chat_messages", "timestamp"),
+            ]:
                 try:
                     cursor.execute(
                         f"UPDATE {table} SET {col} = {col} || 'Z' "
                         f"WHERE {col} IS NOT NULL AND {col} NOT LIKE '%Z'"
                     )
                     if cursor.rowcount > 0:
-                        print(f"[SQLite Migration] Fixed {cursor.rowcount} {table}.{col} timestamps (added Z suffix)")
+                        print(
+                            f"[SQLite Migration] Fixed {cursor.rowcount} {table}.{col} timestamps (added Z suffix)"
+                        )
                 except Exception:
                     pass  # Column may not exist yet
 
@@ -912,19 +990,75 @@ class SQLiteStorage:
                     job_title TEXT,
                     soc_role TEXT,
                     department TEXT,
-                    organization TEXT
+                    organization TEXT,
+                    token_version INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+            user_columns = {row[1] for row in cursor.execute("PRAGMA table_info(users)").fetchall()}
+            if "token_version" not in user_columns:
+                cursor.execute(
+                    "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+                )
+            # C2: Add TOTP MFA columns
+            for col, col_type, default in (
+                ("totp_secret", "TEXT", None),
+                ("totp_enabled", "INTEGER", "0"),
+            ):
+                if col not in user_columns:
+                    default_sql = f" DEFAULT {default}" if default is not None else ""
+                    cursor.execute(f"ALTER TABLE users ADD COLUMN {col} {col_type}{default_sql}")
+                    print(f"[SQLite Migration] Added {col} column to users")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    jti TEXT PRIMARY KEY,
+                    expires_at INTEGER NOT NULL
                 )
             """)
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_user_email ON users(email)"
+                "CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expiry ON revoked_tokens(expires_at)"
             )
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    jti TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    subject TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    revoked_at TEXT
+                )
+            """)
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_user_username ON users(username)"
+                "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user "
+                "ON auth_sessions(user_id, expires_at DESC)"
             )
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS audit_logs (
+                    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    occurred_at TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    target_type TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_user_status ON users(status)"
+                "CREATE INDEX IF NOT EXISTS idx_audit_occurred ON audit_logs(occurred_at DESC)"
             )
-            
+            cursor.execute("""
+                CREATE TRIGGER IF NOT EXISTS audit_logs_immutable_update
+                BEFORE UPDATE ON audit_logs
+                BEGIN SELECT RAISE(ABORT, 'audit records are immutable'); END
+            """)
+            cursor.execute("""
+                CREATE TRIGGER IF NOT EXISTS audit_logs_immutable_delete
+                BEFORE DELETE ON audit_logs
+                BEGIN SELECT RAISE(ABORT, 'audit records are immutable'); END
+            """)
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_user_email ON users(email)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_user_username ON users(username)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_user_status ON users(status)")
+
             # Optional, EXPLICIT admin bootstrap (never a fixed default
             # password). Creates an admin ONLY when BOOTSTRAP_ADMIN_EMAIL and
             # BOOTSTRAP_ADMIN_PASSWORD are configured; disabled by default.
@@ -943,16 +1077,31 @@ class SQLiteStorage:
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_otp_user ON auth_otps(user_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_otp_purpose ON auth_otps(purpose)")
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS used_totp_codes (
+                    user_id TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    used_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, code_hash)
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS totp_recovery_codes (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    used_at TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_otp_user ON auth_otps(user_id)"
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_otp_purpose ON auth_otps(purpose)"
+                "CREATE INDEX IF NOT EXISTS idx_totp_recovery_user ON totp_recovery_codes(user_id)"
             )
 
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_case_created ON cases(created_at)"
-            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_case_created ON cases(created_at)")
 
             # --- Search history table (user-isolated) ---
             cursor.execute("""
@@ -1003,8 +1152,10 @@ class SQLiteStorage:
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_user_fp ON notifications(user_id, fingerprint)"
             )
             # Migration: add alert_id column if missing (for existing databases)
-            notif_cols = [col[1] for col in cursor.execute("PRAGMA table_info(notifications)").fetchall()]
-            if 'alert_id' not in notif_cols:
+            notif_cols = [
+                col[1] for col in cursor.execute("PRAGMA table_info(notifications)").fetchall()
+            ]
+            if "alert_id" not in notif_cols:
                 cursor.execute("ALTER TABLE notifications ADD COLUMN alert_id INTEGER")
                 print("[SQLite Migration] Added alert_id column to notifications")
 
@@ -1019,19 +1170,17 @@ class SQLiteStorage:
             ):
                 if col not in notif_cols:
                     default_sql = f" DEFAULT '{default}'" if default else ""
-                    cursor.execute(f"ALTER TABLE notifications ADD COLUMN {col} {col_type}{default_sql}")
+                    cursor.execute(
+                        f"ALTER TABLE notifications ADD COLUMN {col} {col_type}{default_sql}"
+                    )
                     print(f"[SQLite Migration] Added {col} column to notifications")
 
             # Backfill: mark all existing notifications as 'new'
-            cursor.execute(
-                "UPDATE notifications SET status = 'new' WHERE status IS NULL"
-            )
+            cursor.execute("UPDATE notifications SET status = 'new' WHERE status IS NULL")
             # Index for status-based queries
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_notif_user_status ON notifications(user_id, status)"
             )
-
-
 
             # --- Notification read state (user-isolated, derived notifications) ---
             # Lightweight table that tracks which events each user has read.
@@ -1055,15 +1204,47 @@ class SQLiteStorage:
                 "CREATE INDEX IF NOT EXISTS idx_nrs_user_alert ON notification_read_state(user_id, alert_id)"
             )
 
+            # --- Login attempts table (persisted rate limiting) ---
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    identifier TEXT NOT NULL,
+                    ip_address TEXT,
+                    success INTEGER DEFAULT 0,
+                    attempted_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_login_attempts_identifier ON login_attempts(identifier, attempted_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip_address, attempted_at DESC)"
+            )
+
             conn.commit()
 
+            # Versioned, idempotent migration ledger.  Existing startup
+            # migrations run in this ordered block; failures propagate instead
+            # of silently starting against a partially upgraded database.
+            migration_key = "v001_core_auth_collector"
+            now = datetime.now(UTC).isoformat()
+            cursor.execute(
+                "INSERT OR IGNORE INTO schema_migrations "
+                "(migration_key, applied_at, success, error_message) VALUES (?, ?, 1, NULL)",
+                (migration_key, now),
+            )
+            cursor.execute(
+                "INSERT INTO migration_log "
+                "(migration_key, applied_at, success, error_message) VALUES (?, ?, 1, NULL)",
+                (migration_key, now),
+            )
             conn.commit()
 
         # One-time backfill for records stored before the envelope columns
         # existed. Queued on the writer thread so startup never blocks; skipped
         # entirely once every row has a fingerprint.
         try:
-            with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as conn:
                 cursor = conn.cursor()
                 cursor.execute(
                     "SELECT COUNT(*) FROM events "
@@ -1098,15 +1279,48 @@ class SQLiteStorage:
     # Save Event
     # ----------------------------------------------------
 
-    def save_event(self, event):
-        """Queue an event to be saved by the single writer thread (non-blocking)"""
-        # Queue the write - never blocks long (backpressure at 10k items)
+    def save_event(self, event, block=False, timeout=1.0):
+        """Queue an event to be saved by the single writer thread.
+
+        Args:
+            event: Event dict to persist
+            block: If True, wait up to timeout seconds for queue space.
+                   If False (default), return immediately without blocking.
+            timeout: Maximum seconds to wait for queue space when block=True.
+
+        Returns:
+            True if queued successfully, False if queue full (non-blocking)
+            or timeout expired (blocking).
+
+        Raises:
+            queue.Full: If block=True and timeout expires (caller can catch).
+        """
         try:
-            self.write_queue.put(("save_event", event), block=False)
+            self.write_queue.put(("save_event", event), block=block, timeout=timeout)
             return True
         except queue.Full:
-            print(f"[SQLite WARNING] Write queue full - dropping event to prevent memory bloat")
+            print("[SQLite WARNING] Write queue full - dropping event to prevent memory bloat")
             return False
+
+    def save_event_blocking(self, event, timeout=5.0):
+        """Queue an event with blocking backpressure - waits for queue space.
+
+        Use this for critical events that must not be dropped (e.g., alert
+        acknowledgments, case updates). For high-volume ingestion, prefer
+        save_event() with block=False to apply backpressure upstream.
+
+        Args:
+            event: Event dict to persist
+            timeout: Maximum seconds to wait for queue space
+
+        Returns:
+            True if queued successfully
+
+        Raises:
+            queue.Full: If timeout expires
+        """
+        self.write_queue.put(("save_event", event), block=True, timeout=timeout)
+        return True
 
     # ----------------------------------------------------
     # Get Events
@@ -1114,11 +1328,11 @@ class SQLiteStorage:
 
     def get_events(self, limit=100000):
 
-        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
-
+        with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as conn:
             cursor = conn.cursor()
 
-            cursor.execute("""
+            cursor.execute(
+                """
 
                 SELECT id, status, status_changed_by, status_changed_at, raw_json
 
@@ -1128,18 +1342,14 @@ class SQLiteStorage:
 
                 LIMIT ?
 
-            """, (limit,))
+            """,
+                (limit,),
+            )
 
             rows = cursor.fetchall()
 
         return [
-
-            _attach_alert_fields(
-                json.loads(row[4]), row[0], row[1], row[2], row[3]
-            )
-
-            for row in rows
-
+            _attach_alert_fields(json.loads(row[4]), row[0], row[1], row[2], row[3]) for row in rows
         ]
 
     # ----------------------------------------------------
@@ -1147,7 +1357,7 @@ class SQLiteStorage:
     # ----------------------------------------------------
     def get_todays_events(self):
         from datetime import datetime
-        
+
         # Get today's date at midnight UTC
         today = datetime.utcnow().date()
         today_start = f"{today.isoformat()}T00:00:00"
@@ -1155,28 +1365,34 @@ class SQLiteStorage:
 
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            
+
             # First check total events in database
             cursor.execute("SELECT COUNT(*) FROM events")
             total_events = cursor.fetchone()[0]
-            logger.debug("SQLiteStorage.get_todays_events() - Total events in DB: %d", total_events)
-            
+            logger.debug(
+                "SQLiteStorage.get_todays_events() - Total events in DB: %d",
+                total_events,
+            )
+
             # Get all events from today onwards
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, status, status_changed_by, status_changed_at, raw_json
                 FROM events
                 WHERE event_time >= ?
                 ORDER BY event_time DESC
-            """, (today_start,))
-            
+            """,
+                (today_start,),
+            )
+
             rows = cursor.fetchall()
-            logger.debug("SQLiteStorage.get_todays_events() - Today's events found: %d", len(rows))
+            logger.debug(
+                "SQLiteStorage.get_todays_events() - Today's events found: %d",
+                len(rows),
+            )
 
         return [
-            _attach_alert_fields(
-                json.loads(row[4]), row[0], row[1], row[2], row[3]
-            )
-            for row in rows
+            _attach_alert_fields(json.loads(row[4]), row[0], row[1], row[2], row[3]) for row in rows
         ]
 
     # ----------------------------------------------------
@@ -1185,6 +1401,7 @@ class SQLiteStorage:
     def count_todays_events(self):
         """Cheap SQL COUNT of today's events (used by analytics sub-endpoints)."""
         from datetime import datetime
+
         today_start = f"{datetime.utcnow().date().isoformat()}T00:00:00"
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             row = conn.execute(
@@ -1210,6 +1427,7 @@ class SQLiteStorage:
         database.
         """
         from datetime import datetime
+
         today_start = f"{datetime.utcnow().date().isoformat()}T00:00:00"
         current_hour = datetime.now().hour
 
@@ -1227,9 +1445,7 @@ class SQLiteStorage:
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             c = conn.cursor()
 
-            c.execute(
-                "SELECT COUNT(*) FROM events WHERE event_time >= ?", (today_start,)
-            )
+            c.execute("SELECT COUNT(*) FROM events WHERE event_time >= ?", (today_start,))
             total = c.fetchone()[0]
 
             c.execute(
@@ -1240,8 +1456,7 @@ class SQLiteStorage:
             severity_counts = dict(c.fetchall())
 
             c.execute(
-                f"SELECT COUNT(DISTINCT {host_expr}) FROM events "
-                "WHERE event_time >= ?",
+                f"SELECT COUNT(DISTINCT {host_expr}) FROM events WHERE event_time >= ?",
                 (today_start,),
             )
             hosts_distinct = c.fetchone()[0]
@@ -1326,13 +1541,15 @@ class SQLiteStorage:
             sev = (d.get("severity") or "").strip().capitalize()
             if sev not in ("Critical", "High", "Medium", "Low", "Informational"):
                 sev = "Informational"
-            critical_alerts.append({
-                "time": e.get("time", ""),
-                "host": e.get("host") or e.get("computer") or "Unknown",
-                "severity": sev,
-                "event_id": str(e.get("event_id") or "N/A"),
-                "message": d.get("detection", ""),
-            })
+            critical_alerts.append(
+                {
+                    "time": e.get("time", ""),
+                    "host": e.get("host") or e.get("computer") or "Unknown",
+                    "severity": sev,
+                    "event_id": str(e.get("event_id") or "N/A"),
+                    "message": d.get("detection", ""),
+                }
+            )
 
         return {
             "total": total,
@@ -1482,10 +1699,7 @@ class SQLiteStorage:
             "total": total,
             "severity_counts": severity_counts,
             "results": [
-                _attach_alert_fields(
-                    json.loads(r[4]), r[0], r[1], r[2], r[3]
-                )
-                for r in rows
+                _attach_alert_fields(json.loads(r[4]), r[0], r[1], r[2], r[3]) for r in rows
             ],
         }
 
@@ -1553,10 +1767,15 @@ class SQLiteStorage:
         return {
             "processes": _agg("process_name", ["", "-", "None", "none", "Not available in event"]),
             # Event IDs must be numeric (no XML payloads leaking in)
-            "event_ids": _agg("event_id", ["", "None", "none"], extra_where="event_id GLOB '[0-9]*'"),
+            "event_ids": _agg(
+                "event_id", ["", "None", "none"], extra_where="event_id GLOB '[0-9]*'"
+            ),
             "hosts": _agg("host", ["", "-", "None", "none"]),
             "users": _agg("user", ["", "-", "None", "none", "SYSTEM", "system"]),
-            "mitre_ids": _agg("mitre", ["", "N/A", "n/a", "Unknown", "unknown", "Unmapped", "None", "none"]),
+            "mitre_ids": _agg(
+                "mitre",
+                ["", "N/A", "n/a", "Unknown", "unknown", "Unmapped", "None", "none"],
+            ),
             "severities": _agg("severity", ["", "None", "none"]),
             "pids": _agg("process_id", ["", "-", "None", "none", "0", "Not available"]),
         }
@@ -1586,8 +1805,7 @@ class SQLiteStorage:
         # Free-text / contains conditions (LIKE over raw_json or json_extract)
         # cannot use any index, so both the total and the page need a scan.
         needs_full_scan = any(
-            token in where_upper
-            for token in ("LIKE", "JSON_EXTRACT", "INSTR", "GLOB")
+            token in where_upper for token in ("LIKE", "JSON_EXTRACT", "INSTR", "GLOB")
         )
 
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
@@ -1614,24 +1832,17 @@ class SQLiteStorage:
                     return {
                         "total": len(rows),
                         "results": [
-                            _attach_alert_fields(
-                                json.loads(r[4]), r[0], r[1], r[2], r[3]
-                            )
+                            _attach_alert_fields(json.loads(r[4]), r[0], r[1], r[2], r[3])
                             for r in rows
                         ],
                     }
                 # More matches exist beyond the page cap: count them once.
-                cur.execute(
-                    f"SELECT COUNT(*) FROM events WHERE {where_sql}", params
-                )
+                cur.execute(f"SELECT COUNT(*) FROM events WHERE {where_sql}", params)
                 total = cur.fetchone()[0]
                 return {
                     "total": total,
                     "results": [
-                        _attach_alert_fields(
-                            json.loads(r[4]), r[0], r[1], r[2], r[3]
-                        )
-                        for r in rows
+                        _attach_alert_fields(json.loads(r[4]), r[0], r[1], r[2], r[3]) for r in rows
                     ],
                 }
 
@@ -1672,10 +1883,7 @@ class SQLiteStorage:
         return {
             "total": total,
             "results": [
-                _attach_alert_fields(
-                    json.loads(r[4]), r[0], r[1], r[2], r[3]
-                )
-                for r in rows
+                _attach_alert_fields(json.loads(r[4]), r[0], r[1], r[2], r[3]) for r in rows
             ],
         }
 
@@ -1702,10 +1910,14 @@ class SQLiteStorage:
             updated row, or None when no such alert row exists.
         """
         from datetime import datetime
+
         changed_at = datetime.utcnow().isoformat() + "Z"
         try:
             self.write_queue.put(
-                ("update_alert_status", (int(alert_id), status, changed_by, changed_at)),
+                (
+                    "update_alert_status",
+                    (int(alert_id), status, changed_by, changed_at),
+                ),
                 block=False,
             )
             self.flush(timeout=30.0)
@@ -1721,8 +1933,7 @@ class SQLiteStorage:
         """Read the persisted status record for one alert row."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             row = conn.execute(
-                "SELECT id, status, status_changed_by, status_changed_at "
-                "FROM events WHERE id = ?",
+                "SELECT id, status, status_changed_by, status_changed_at FROM events WHERE id = ?",
                 (int(alert_id),),
             ).fetchone()
         if not row:
@@ -1746,7 +1957,7 @@ class SQLiteStorage:
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cur = conn.cursor()
             for i in range(0, len(alert_ids), 500):
-                chunk = alert_ids[i:i + 500]
+                chunk = alert_ids[i : i + 500]
                 placeholders = ", ".join(["?"] * len(chunk))
                 cur.execute(
                     f"SELECT id, status, status_changed_by, status_changed_at "
@@ -1790,8 +2001,7 @@ class SQLiteStorage:
             return None
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             row = conn.execute(
-                "SELECT id FROM events WHERE fingerprint = ? "
-                "ORDER BY id DESC LIMIT 1",
+                "SELECT id FROM events WHERE fingerprint = ? ORDER BY id DESC LIMIT 1",
                 (fingerprint,),
             ).fetchone()
         return row[0] if row else None
@@ -1829,9 +2039,7 @@ class SQLiteStorage:
         result = []
         for row in rows:
             try:
-                envelope = _attach_alert_fields(
-                    json.loads(row[4]), row[0], row[1], row[2], row[3]
-                )
+                envelope = _attach_alert_fields(json.loads(row[4]), row[0], row[1], row[2], row[3])
                 result.append((int(row[0]), envelope))
             except Exception:
                 continue
@@ -1843,17 +2051,218 @@ class SQLiteStorage:
 
     def count(self):
 
-        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
-
+        with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as conn:
             cursor = conn.cursor()
 
-            cursor.execute(
-
-                "SELECT COUNT(*) FROM events"
-
-            )
+            cursor.execute("SELECT COUNT(*) FROM events")
 
             return cursor.fetchone()[0]
+
+    def database_health(self):
+        """Return basic database, WAL, and writer queue health without blocking writes."""
+        db_path = self.db_path
+        wal_path = Path(f"{db_path}-wal")
+        shm_path = Path(f"{db_path}-shm")
+        status = "ok"
+        error = None
+        event_count = None
+        oldest_event = None
+        latest_event = None
+        integrity = "unknown"
+        try:
+            with sqlite3.connect(db_path, timeout=self.sqlite_timeout) as conn:
+                event_count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                oldest_event, latest_event = conn.execute(
+                    "SELECT MIN(event_time), MAX(event_time) FROM events"
+                ).fetchone()
+        except (sqlite3.Error, OSError) as exc:
+            status = "error"
+            error = str(exc)
+
+        if self.writer_thread is None or not self.writer_thread.is_alive():
+            status = "error"
+
+        queue_depth = self.write_queue.qsize()
+        queue_capacity = self.write_queue.maxsize
+        queue_usage_pct = (queue_depth / queue_capacity * 100) if queue_capacity > 0 else 0
+
+        # Determine backpressure state
+        if queue_usage_pct >= 90:
+            backpressure = "critical"
+        elif queue_usage_pct >= 75:
+            backpressure = "warning"
+        else:
+            backpressure = "ok"
+
+        return {
+            "status": status,
+            "database_size_bytes": db_path.stat().st_size if db_path.exists() else 0,
+            "wal_size_bytes": wal_path.stat().st_size if wal_path.exists() else 0,
+            "shm_size_bytes": shm_path.stat().st_size if shm_path.exists() else 0,
+            "events": event_count,
+            "oldest_event": oldest_event,
+            "latest_event": latest_event,
+            "write_queue_depth": queue_depth,
+            "write_queue_capacity": queue_capacity,
+            "write_queue_usage_pct": round(queue_usage_pct, 1),
+            "backpressure_state": backpressure,
+            "writer_alive": bool(self.writer_thread and self.writer_thread.is_alive()),
+            "write_failures": self.write_failures,
+            "integrity": integrity,
+            "error": error,
+        }
+
+    def _maintenance_dirs(self):
+        from app.core.config import settings
+
+        database_dir = self.db_path.parent.resolve()
+
+        def resolve_configured(value):
+            configured = Path(value)
+            resolved = (
+                configured.resolve()
+                if configured.is_absolute()
+                else (database_dir / configured).resolve()
+            )
+            if resolved == database_dir or database_dir not in resolved.parents:
+                raise ValueError(
+                    "SQLite archive and backup directories must be inside the database directory."
+                )
+            resolved.mkdir(parents=True, exist_ok=True)
+            return resolved
+
+        return resolve_configured(settings.SQLITE_ARCHIVE_DIR), resolve_configured(
+            settings.SQLITE_BACKUP_DIR
+        )
+
+    def create_backup(self):
+        """Create an online SQLite backup and verify it before publishing its filename."""
+        _, backup_dir = self._maintenance_dirs()
+        if not self.flush(timeout=60.0):
+            raise RuntimeError("Could not flush queued writes before backup.")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        final_path = backup_dir / f"socra-{stamp}-{uuid.uuid4().hex[:8]}.db"
+        temp_path = final_path.with_suffix(".db.tmp")
+        try:
+            with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as source:
+                with closing(
+                    sqlite3.connect(temp_path, timeout=self.sqlite_timeout)
+                ) as destination:
+                    source.backup(destination, pages=1000, sleep=0.05)
+                    result = destination.execute("PRAGMA quick_check(1)").fetchone()[0]
+                    if result != "ok":
+                        raise sqlite3.DatabaseError(f"Backup verification failed: {result}")
+                    destination.commit()
+            os.replace(temp_path, final_path)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+        return {
+            "path": str(final_path),
+            "size_bytes": final_path.stat().st_size,
+            "integrity": "ok",
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+
+    def checkpoint_wal(self, mode="PASSIVE"):
+        """Checkpoint the WAL. PASSIVE is the safe default while the service is live."""
+        allowed = {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}
+        selected_mode = str(mode).upper()
+        if selected_mode not in allowed:
+            raise ValueError("Checkpoint mode must be PASSIVE, FULL, RESTART, or TRUNCATE.")
+        if selected_mode != "PASSIVE" and not self.flush(timeout=30.0):
+            raise RuntimeError("Could not drain queued writes before the requested checkpoint.")
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            busy, log_frames, checkpointed_frames = conn.execute(
+                f"PRAGMA wal_checkpoint({selected_mode})"
+            ).fetchone()
+        return {
+            "mode": selected_mode,
+            "wal_frames": log_frames,
+            "checkpointed_frames": checkpointed_frames,
+            "busy": bool(busy),
+            "wal_size_bytes": Path(f"{self.db_path}-wal").stat().st_size
+            if Path(f"{self.db_path}-wal").exists()
+            else 0,
+        }
+
+    def archive_and_prune(self, retention_days=None, batch_size=None):
+        """Archive expired event rows to verified gzip JSONL before batched deletion."""
+        from app.core.config import settings
+
+        days = settings.SQLITE_RETENTION_DAYS if retention_days is None else int(retention_days)
+        batch = settings.SQLITE_MAINTENANCE_BATCH_SIZE if batch_size is None else int(batch_size)
+        if days < 1 or days > 3650:
+            raise ValueError("Retention days must be between 1 and 3650.")
+        if batch < 1 or batch > 10000:
+            raise ValueError("Batch size must be between 1 and 10000.")
+        archive_dir, _ = self._maintenance_dirs()
+        if not self.flush(timeout=60.0):
+            raise RuntimeError("Could not flush queued writes before archival.")
+
+        cutoff = (
+            (datetime.now(UTC) - timedelta(days=days))
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        archived_rows = 0
+        deleted_rows = 0
+        archive_paths = []
+        archive_batches = 0
+        while True:
+            with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    "SELECT * FROM events WHERE event_time < ? ORDER BY id LIMIT ?",
+                    (cutoff, batch),
+                ).fetchall()
+            if not rows:
+                break
+
+            row_ids = [row["id"] for row in rows]
+            payloads = [
+                json.dumps(dict(row), ensure_ascii=False, separators=(",", ":")) for row in rows
+            ]
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            archive_path = (
+                archive_dir / f"events-before-{cutoff[:10]}-{stamp}-{uuid.uuid4().hex[:8]}.jsonl.gz"
+            )
+            temp_path = archive_path.with_suffix(archive_path.suffix + ".tmp")
+            try:
+                with gzip.open(temp_path, "wt", encoding="utf-8") as output:
+                    output.write("\n".join(payloads) + "\n")
+                with gzip.open(temp_path, "rt", encoding="utf-8") as archived:
+                    verified_count = sum(1 for line in archived if line.strip())
+                if verified_count != len(rows):
+                    raise OSError("Archive row count verification failed.")
+                os.replace(temp_path, archive_path)
+            except Exception:
+                temp_path.unlink(missing_ok=True)
+                raise
+
+            with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.executemany(
+                    "DELETE FROM events WHERE id = ?", ((row_id,) for row_id in row_ids)
+                )
+                conn.commit()
+                deleted_count = conn.total_changes
+            archived_rows += verified_count
+            deleted_rows += deleted_count
+            archive_batches += 1
+            if len(archive_paths) < 100:
+                archive_paths.append(str(archive_path))
+
+        return {
+            "cutoff": cutoff,
+            "retention_days": days,
+            "batch_size": batch,
+            "archived_rows": archived_rows,
+            "deleted_rows": deleted_rows,
+            "archive_batches": archive_batches,
+            "archives": archive_paths,
+        }
 
     # ----------------------------------------------------
     # Clear Database
@@ -1866,29 +2275,109 @@ class SQLiteStorage:
             print("[SQLite] Clear operation queued")
         except queue.Full:
             print("[SQLite] Could not queue clear operation")
-    
+
     # ----------------------------------------------------
     # Flush Barrier
     # ----------------------------------------------------
 
+    def stop_writer(self, timeout=30.0) -> bool:
+        """Stop the single writer and flush pending work before replacement."""
+        if not self.flush(timeout=timeout):
+            return False
+        self.running = False
+        try:
+            self.write_queue.put(None, block=True, timeout=timeout)
+        except queue.Full:
+            return False
+        thread = self.writer_thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+            if thread.is_alive():
+                return False
+        self.writer_thread = None
+        return True
+
+    def restore_backup(self, backup_path: str):
+        """Restore a verified backup only after creating a pre-restore backup."""
+        _, backup_dir = self._maintenance_dirs()
+        source = Path(backup_path).expanduser().resolve()
+        if not source.is_file():
+            raise ValueError("Backup file does not exist.")
+        if source.parent.resolve() != backup_dir.resolve() and not source.is_relative_to(
+            backup_dir
+        ):
+            raise ValueError(
+                "Restore source must be inside the configured SQLite backup directory."
+            )
+        with closing(sqlite3.connect(source, timeout=self.sqlite_timeout)) as conn:
+            result = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+            if result != "ok":
+                raise ValueError("Backup integrity check failed.")
+        if not self.stop_writer(timeout=60.0):
+            raise RuntimeError("Could not stop the database writer safely.")
+
+        pre_restore = None
+        try:
+            pre_restore = self.create_backup_after_writer_stop()
+            with closing(sqlite3.connect(source, timeout=self.sqlite_timeout)) as source_conn:
+                with closing(
+                    sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)
+                ) as destination:
+                    source_conn.backup(destination, pages=1000, sleep=0.05)
+                    result = destination.execute("PRAGMA quick_check(1)").fetchone()[0]
+                    if result != "ok":
+                        raise RuntimeError("Restored database integrity check failed.")
+                    destination.commit()
+            self.running = True
+            self.initialize()
+            self._start_writer_thread()
+            return {"restored": True, "source": str(source), "pre_restore_backup": pre_restore}
+        except Exception:
+            if pre_restore is not None:
+                with closing(
+                    sqlite3.connect(pre_restore, timeout=self.sqlite_timeout)
+                ) as source_conn:
+                    with closing(
+                        sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)
+                    ) as destination:
+                        source_conn.backup(destination, pages=1000, sleep=0.05)
+                        destination.commit()
+            self.running = True
+            self.initialize()
+            self._start_writer_thread()
+            raise
+
+    def create_backup_after_writer_stop(self):
+        """Create a backup without flushing through the stopped writer thread."""
+        _, backup_dir = self._maintenance_dirs()
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        final_path = backup_dir / f"socra-pre-restore-{stamp}-{uuid.uuid4().hex[:8]}.db"
+        temp_path = final_path.with_suffix(".db.tmp")
+        with closing(sqlite3.connect(self.db_path, timeout=self.sqlite_timeout)) as source:
+            with closing(sqlite3.connect(temp_path, timeout=self.sqlite_timeout)) as destination:
+                source.backup(destination, pages=1000, sleep=0.05)
+                destination.commit()
+        os.replace(temp_path, final_path)
+        with closing(sqlite3.connect(final_path, timeout=self.sqlite_timeout)) as conn:
+            if conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+                raise RuntimeError("Pre-restore backup failed integrity verification.")
+        return str(final_path)
+
     def flush(self, timeout=120.0):
         """Block until every previously queued write is committed to disk.
 
-        The writer thread batches commits on idle ticks, so Queue.join() alone
-        can return before data is durable. This queues a sync barrier behind
-        all pending operations and waits for it, guaranteeing everything queued
-        before the call is visible to other connections.
+        A sync barrier is processed after all earlier queued writes. Waiting on
+        the barrier makes the timeout effective even when the writer thread is
+        unavailable; Queue.join() cannot be timed out safely.
         """
-        deadline = time.time() + timeout
+        barrier = threading.Event()
         try:
-            self.write_queue.put(("sync", None), block=True, timeout=max(1.0, timeout))
-            while time.time() < deadline:
-                try:
-                    self.write_queue.join()
-                    return True
-                except Exception:
-                    time.sleep(0.05)
-            return False
+            self.write_queue.put(
+                ("sync", {"barrier": barrier}),
+                block=True,
+                timeout=max(1.0, timeout),
+            )
+            return barrier.wait(timeout=timeout)
         except queue.Full:
             return False
 
@@ -1898,13 +2387,16 @@ class SQLiteStorage:
     def save_collector_state(self, channel, last_record, computer):
         """Queue collector state to be saved by the single writer thread"""
         from datetime import datetime
+
         # Queue the state save
         try:
             timestamp = datetime.utcnow().isoformat() + "Z"
-            self.write_queue.put(("save_state", (channel, last_record, computer, timestamp)), block=False)
+            self.write_queue.put(
+                ("save_state", (channel, last_record, computer, timestamp)), block=False
+            )
         except queue.Full:
-            print(f"[SQLite WARNING] Could not queue collector state save")
-    
+            print("[SQLite WARNING] Could not queue collector state save")
+
     def load_collector_state(self):
         """Load all saved collector states on startup"""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
@@ -1916,10 +2408,7 @@ class SQLiteStorage:
             rows = cursor.fetchall()
             state = {}
             for row in rows:
-                state[row[0]] = {
-                    "last_record": row[1],
-                    "computer": row[2]
-                }
+                state[row[0]] = {"last_record": row[1], "computer": row[2]}
             if state:
                 print(f"[SQLite] Loaded collector state from {len(state)} channels: {state}")
             else:
@@ -1940,10 +2429,26 @@ class SQLiteStorage:
             return False
 
     _INVESTIGATION_COLUMNS = (
-        "id", "alert_id", "status", "severity", "host", "user", "process",
-        "parent_process", "event_id", "timestamp", "mitre", "risk_score",
-        "confidence", "event_json", "ioc_json", "notes_json",
-        "related_events_json", "process_tree_json", "created_at", "updated_at",
+        "id",
+        "alert_id",
+        "status",
+        "severity",
+        "host",
+        "user",
+        "process",
+        "parent_process",
+        "event_id",
+        "timestamp",
+        "mitre",
+        "risk_score",
+        "confidence",
+        "event_json",
+        "ioc_json",
+        "notes_json",
+        "related_events_json",
+        "process_tree_json",
+        "created_at",
+        "updated_at",
     )
 
     def _investigation_from_row(self, row):
@@ -1987,13 +2492,19 @@ class SQLiteStorage:
             row = cursor.fetchone()
         return self._investigation_from_row(row) if row else None
 
-    def get_investigations(self):
-        """Load all persisted investigations, newest first."""
+    def get_investigations(self, limit=None, active_only=False):
+        """Load persisted investigations, newest first, optionally bounded."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                f"SELECT {', '.join(self._INVESTIGATION_COLUMNS)} FROM investigations ORDER BY created_at DESC"
-            )
+            query = f"SELECT {', '.join(self._INVESTIGATION_COLUMNS)} FROM investigations"
+            if active_only:
+                query += " WHERE status IS NULL OR status NOT IN ('Resolved', 'Closed')"
+            query += " ORDER BY created_at DESC"
+            if limit is not None:
+                query += " LIMIT ?"
+                cursor.execute(query, (max(1, min(int(limit), 100)),))
+            else:
+                cursor.execute(query)
             rows = cursor.fetchall()
         return [self._investigation_from_row(row) for row in rows]
 
@@ -2022,9 +2533,22 @@ class SQLiteStorage:
             return False
 
     _CASE_COLUMNS = (
-        "case_id", "status", "priority", "title", "host", "event_id", "user",
-        "process", "assigned_to", "alert_id", "investigation_id",
-        "event_json", "timeline_json", "notes_json", "created_at", "updated_at",
+        "case_id",
+        "status",
+        "priority",
+        "title",
+        "host",
+        "event_id",
+        "user",
+        "process",
+        "assigned_to",
+        "alert_id",
+        "investigation_id",
+        "event_json",
+        "timeline_json",
+        "notes_json",
+        "created_at",
+        "updated_at",
     )
 
     def _case_from_row(self, row):
@@ -2064,13 +2588,19 @@ class SQLiteStorage:
             row = cursor.fetchone()
         return self._case_from_row(row) if row else None
 
-    def get_cases(self):
-        """Load all persisted cases, newest first."""
+    def get_cases(self, limit=None, active_only=False):
+        """Load persisted cases, newest first, optionally bounded."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                f"SELECT {', '.join(self._CASE_COLUMNS)} FROM cases ORDER BY created_at DESC"
-            )
+            query = f"SELECT {', '.join(self._CASE_COLUMNS)} FROM cases"
+            if active_only:
+                query += " WHERE status IS NULL OR status NOT IN ('Resolved', 'Closed')"
+            query += " ORDER BY created_at DESC"
+            if limit is not None:
+                query += " LIMIT ?"
+                cursor.execute(query, (max(1, min(int(limit), 100)),))
+            else:
+                cursor.execute(query)
             rows = cursor.fetchall()
         return [self._case_from_row(row) for row in rows]
 
@@ -2123,19 +2653,22 @@ class SQLiteStorage:
         """
         value = (value or "").strip()
         if not value:
-            return {"window_days": days, "events": [], "total_sightings": 0,
-                    "hosts": [], "cases": [], "investigations": []}
+            return {
+                "window_days": days,
+                "events": [],
+                "total_sightings": 0,
+                "hosts": [],
+                "cases": [],
+                "investigations": [],
+            }
 
         # LIKE wildcard escaping: the indicator is matched literally, so any
         # literal % or _ inside it must not act as a wildcard.
-        escaped = (
-            value.replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-        )
+        escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
 
         from datetime import datetime, timedelta
+
         cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
 
         events = []
@@ -2159,7 +2692,15 @@ class SQLiteStorage:
                     "ORDER BY event_time DESC LIMIT ?",
                     (cutoff, pattern, event_summary_limit),
                 )
-                for row_id, event_time, host, severity, event_id, status, raw_json in cursor.fetchall():
+                for (
+                    row_id,
+                    event_time,
+                    host,
+                    severity,
+                    event_id,
+                    status,
+                    raw_json,
+                ) in cursor.fetchall():
                     detection = ""
                     mitre = ""
                     try:
@@ -2176,23 +2717,31 @@ class SQLiteStorage:
                             mitre = str(m)
                     except Exception:
                         pass
-                    events.append({
-                        "id": row_id,
-                        "time": event_time,
-                        "host": host or "",
-                        "severity": severity or "",
-                        "event_id": str(event_id or ""),
-                        "detection": detection,
-                        "status": status or "New",
-                        "mitre": mitre,
-                    })
+                    events.append(
+                        {
+                            "id": row_id,
+                            "time": event_time,
+                            "host": host or "",
+                            "severity": severity or "",
+                            "event_id": str(event_id or ""),
+                            "detection": detection,
+                            "status": status or "New",
+                            "mitre": mitre,
+                        }
+                    )
                     if host and host not in seen_hosts:
                         seen_hosts.add(host)
                         hosts.append(host)
         except Exception as e:
             print(f"[SQLite] Internal IOC occurrence search failed: {e}")
-            return {"window_days": days, "events": [], "total_sightings": 0,
-                    "hosts": [], "cases": [], "investigations": []}
+            return {
+                "window_days": days,
+                "events": [],
+                "total_sightings": 0,
+                "hosts": [],
+                "cases": [],
+                "investigations": [],
+            }
 
         cases = []
         try:
@@ -2206,16 +2755,26 @@ class SQLiteStorage:
                     "ORDER BY created_at DESC LIMIT ?",
                     (pattern, pattern, pattern, related_limit),
                 )
-                for case_id, title, status, priority, host, alert_id, created_at in cursor.fetchall():
-                    cases.append({
-                        "case_id": case_id,
-                        "title": title or "",
-                        "status": status or "Open",
-                        "priority": priority or "",
-                        "host": host or "",
-                        "alert_id": alert_id or "",
-                        "created_at": created_at or "",
-                    })
+                for (
+                    case_id,
+                    title,
+                    status,
+                    priority,
+                    host,
+                    alert_id,
+                    created_at,
+                ) in cursor.fetchall():
+                    cases.append(
+                        {
+                            "case_id": case_id,
+                            "title": title or "",
+                            "status": status or "Open",
+                            "priority": priority or "",
+                            "host": host or "",
+                            "alert_id": alert_id or "",
+                            "created_at": created_at or "",
+                        }
+                    )
         except Exception as e:
             print(f"[SQLite] Internal IOC case search failed: {e}")
 
@@ -2231,15 +2790,24 @@ class SQLiteStorage:
                     "ORDER BY created_at DESC LIMIT ?",
                     (pattern, pattern, pattern, related_limit),
                 )
-                for inv_id, alert_id, status, severity, host, created_at in cursor.fetchall():
-                    investigations.append({
-                        "id": inv_id,
-                        "alert_id": alert_id or "",
-                        "status": status or "",
-                        "severity": severity or "",
-                        "host": host or "",
-                        "created_at": created_at or "",
-                    })
+                for (
+                    inv_id,
+                    alert_id,
+                    status,
+                    severity,
+                    host,
+                    created_at,
+                ) in cursor.fetchall():
+                    investigations.append(
+                        {
+                            "id": inv_id,
+                            "alert_id": alert_id or "",
+                            "status": status or "",
+                            "severity": severity or "",
+                            "host": host or "",
+                            "created_at": created_at or "",
+                        }
+                    )
         except Exception as e:
             print(f"[SQLite] Internal IOC investigation search failed: {e}")
 
@@ -2256,41 +2824,53 @@ class SQLiteStorage:
     # Chat Persistence - AI Assistant conversation history
     # ----------------------------------------------------
     _CHAT_CONVERSATION_COLUMNS = (
-        "id", "user_id", "title", "created_at", "updated_at", "context_json"
+        "id",
+        "user_id",
+        "title",
+        "created_at",
+        "updated_at",
+        "context_json",
     )
-    
+
     _CHAT_MESSAGE_COLUMNS = (
-        "id", "conversation_id", "role", "content", "timestamp", "metadata_json"
+        "id",
+        "conversation_id",
+        "role",
+        "content",
+        "timestamp",
+        "metadata_json",
     )
-    
+
     def _conversation_from_row(self, row, extra_fields=None):
         """Convert a database row to a conversation dict."""
+
         def _loads(value, default):
             try:
                 return json.loads(value) if value else default
             except Exception:
                 return default
-        
+
         conv = {
             "id": row[0],
             "user_id": row[1],
             "title": row[2],
             "created_at": row[3],
             "updated_at": row[4],
-            "context": _loads(row[5], {})
+            "context": _loads(row[5], {}),
         }
         if extra_fields:
             conv.update(extra_fields)
         return conv
-    
+
     def _message_from_row(self, row):
         """Convert a database row to a message dict."""
+
         def _loads(value, default):
             try:
                 return json.loads(value) if value else default
             except Exception:
                 return default
-        
+
         return {
             "id": row[0],
             "conversation_id": row[1],
@@ -2298,26 +2878,26 @@ class SQLiteStorage:
             "content": row[3],
             "timestamp": row[4],
             "metadata": _loads(row[5], {}),
-            "status": row[6] if len(row) > 6 and row[6] else "completed"
+            "status": row[6] if len(row) > 6 and row[6] else "completed",
         }
-    
+
     def create_conversation(self, user_id, title=None, context=None):
         """Create a new chat conversation for a user."""
         import uuid
         from datetime import datetime
-        
+
         conversation_id = str(uuid.uuid4())
         now = datetime.utcnow().isoformat() + "Z"
-        
+
         conversation = {
             "id": conversation_id,
             "user_id": user_id,
             "title": title,
             "created_at": now,
             "updated_at": now,
-            "context": context or {}
+            "context": context or {},
         }
-        
+
         # Queue the save
         try:
             self.write_queue.put(("save_conversation", conversation), block=False)
@@ -2325,30 +2905,33 @@ class SQLiteStorage:
         except queue.Full:
             print("[SQLite WARNING] Could not queue conversation save")
             return None
-    
+
     def _process_save_conversation(self, conn, conversation):
         """Internal: process a conversation save from the writer thread."""
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO chat_conversations (id, user_id, title, created_at, updated_at, context_json)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            conversation["id"],
-            conversation["user_id"],
-            conversation["title"],
-            conversation["created_at"],
-            conversation["updated_at"],
-            json.dumps(conversation["context"]) if conversation.get("context") else None
-        ))
-    
+        """,
+            (
+                conversation["id"],
+                conversation["user_id"],
+                conversation["title"],
+                conversation["created_at"],
+                conversation["updated_at"],
+                json.dumps(conversation["context"]) if conversation.get("context") else None,
+            ),
+        )
+
     def add_message(self, conversation_id, role, content, metadata=None, status="completed"):
         """Add a message to an existing conversation."""
         import uuid
         from datetime import datetime
-        
+
         message_id = str(uuid.uuid4())
         now = datetime.utcnow().isoformat() + "Z"
-        
+
         message = {
             "id": message_id,
             "conversation_id": conversation_id,
@@ -2356,13 +2939,13 @@ class SQLiteStorage:
             "content": content,
             "timestamp": now,
             "metadata": metadata or {},
-            "status": status
+            "status": status,
         }
-        
+
         # Update conversation's updated_at and last message metadata
         self.update_conversation_timestamp(conversation_id)
         self.update_conversation_last_message(conversation_id, content, now)
-        
+
         # Queue the message save
         try:
             self.write_queue.put(("save_message", message), block=False)
@@ -2370,74 +2953,104 @@ class SQLiteStorage:
         except queue.Full:
             print("[SQLite WARNING] Could not queue message save")
             return None
-    
+
     def _process_save_message(self, conn, message):
         """Internal: process a message save from the writer thread."""
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO chat_messages (id, conversation_id, role, content, timestamp, metadata_json, status)
             VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            message["id"],
-            message["conversation_id"],
-            message["role"],
-            message["content"],
-            message["timestamp"],
-            json.dumps(message["metadata"]) if message.get("metadata") else None,
-            message.get("status", "completed")
-        ))
-    
+        """,
+            (
+                message["id"],
+                message["conversation_id"],
+                message["role"],
+                message["content"],
+                message["timestamp"],
+                json.dumps(message["metadata"]) if message.get("metadata") else None,
+                message.get("status", "completed"),
+            ),
+        )
+
     def update_conversation_timestamp(self, conversation_id):
         """Update a conversation's last updated timestamp."""
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
-        
+
         try:
-            self.write_queue.put(("update_conversation_timestamp", {
-                "id": conversation_id,
-                "updated_at": now
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "update_conversation_timestamp",
+                    {"id": conversation_id, "updated_at": now},
+                ),
+                block=False,
+            )
         except queue.Full:
             pass
-    
+
     def _process_update_conversation_timestamp(self, conn, data):
         """Internal: update conversation timestamp."""
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             UPDATE chat_conversations SET updated_at = ? WHERE id = ?
-        """, (data["updated_at"], data["id"]))
+        """,
+            (data["updated_at"], data["id"]),
+        )
 
     def update_conversation_last_message(self, conversation_id, content, timestamp):
         """Update the denormalized last-message fields on a conversation."""
         preview = (content or "")[:200]
         try:
-            self.write_queue.put(("update_conversation_last_message", {
-                "id": conversation_id,
-                "last_message_content": preview,
-                "last_message_at": timestamp,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "update_conversation_last_message",
+                    {
+                        "id": conversation_id,
+                        "last_message_content": preview,
+                        "last_message_at": timestamp,
+                    },
+                ),
+                block=False,
+            )
         except queue.Full:
             pass
 
     def _process_update_conversation_last_message(self, conn, data):
         """Internal: update last message metadata on conversation."""
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             UPDATE chat_conversations SET last_message_content = ?, last_message_at = ?,
                 message_count = (
                     SELECT COUNT(*) FROM chat_messages WHERE conversation_id = ?
                 )
             WHERE id = ?
-        """, (data["last_message_content"], data["last_message_at"], data["id"], data["id"]))
+        """,
+            (
+                data["last_message_content"],
+                data["last_message_at"],
+                data["id"],
+                data["id"],
+            ),
+        )
 
     def update_message_status(self, message_id, status, content=None):
         """Update a message's status and optionally its content."""
         try:
-            self.write_queue.put(("update_message_status", {
-                "id": message_id,
-                "status": status,
-                "content": content,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "update_message_status",
+                    {
+                        "id": message_id,
+                        "status": status,
+                        "content": content,
+                    },
+                ),
+                block=False,
+            )
         except queue.Full:
             pass
 
@@ -2447,12 +3060,12 @@ class SQLiteStorage:
         if data.get("content") is not None:
             cursor.execute(
                 "UPDATE chat_messages SET status = ?, content = ? WHERE id = ?",
-                (data["status"], data["content"], data["id"])
+                (data["status"], data["content"], data["id"]),
             )
         else:
             cursor.execute(
                 "UPDATE chat_messages SET status = ? WHERE id = ?",
-                (data["status"], data["id"])
+                (data["status"], data["id"]),
             )
 
     def delete_all_conversations(self, user_id):
@@ -2472,39 +3085,45 @@ class SQLiteStorage:
         conv_ids = [row[0] for row in cursor.fetchall()]
         if conv_ids:
             placeholders = ",".join("?" * len(conv_ids))
-            cursor.execute(f"DELETE FROM chat_messages WHERE conversation_id IN ({placeholders})", conv_ids)
+            cursor.execute(
+                f"DELETE FROM chat_messages WHERE conversation_id IN ({placeholders})",
+                conv_ids,
+            )
         cursor.execute("DELETE FROM chat_conversations WHERE user_id = ?", (user_id,))
 
     def get_user_conversations(self, user_id, limit=50):
         """Get all conversations for a specific user, newest first."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, user_id, title, created_at, updated_at, context_json 
                 FROM chat_conversations 
                 WHERE user_id = ? 
                 ORDER BY updated_at DESC 
                 LIMIT ?
-            """, (user_id, limit))
+            """,
+                (user_id, limit),
+            )
             rows = cursor.fetchall()
         return [self._conversation_from_row(row) for row in rows]
-    
+
     def get_conversation(self, conversation_id, user_id=None):
         """Get a single conversation, optionally verifying user ownership."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             query = "SELECT id, user_id, title, created_at, updated_at, context_json FROM chat_conversations WHERE id = ?"
             params = [conversation_id]
-            
+
             if user_id:
                 query += " AND user_id = ?"
                 params.append(user_id)
-            
+
             cursor = conn.cursor()
             cursor.execute(query, params)
             row = cursor.fetchone()
-        
+
         return self._conversation_from_row(row) if row else None
-    
+
     def get_conversation_messages(self, conversation_id, user_id=None, limit=100):
         """Get all messages for a conversation, verifying user ownership if user_id is provided."""
         # First verify the conversation belongs to the user if specified
@@ -2512,70 +3131,83 @@ class SQLiteStorage:
             conv = self.get_conversation(conversation_id, user_id)
             if not conv:
                 return []
-        
+
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, conversation_id, role, content, timestamp, metadata_json, status 
                 FROM chat_messages 
                 WHERE conversation_id = ? 
-                ORDER BY timestamp ASC 
-                LIMIT ?
-            """, (conversation_id, limit))
+                  AND id IN (
+                    SELECT id
+                    FROM chat_messages
+                    WHERE conversation_id = ?
+                    ORDER BY timestamp DESC, rowid DESC
+                    LIMIT ?
+                  )
+                ORDER BY timestamp ASC, rowid ASC
+            """,
+                (conversation_id, conversation_id, limit),
+            )
             rows = cursor.fetchall()
-        
+
         return [self._message_from_row(row) for row in rows]
-    
+
     def get_latest_conversation(self, user_id):
         """Get the most recently updated conversation for a user."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, user_id, title, created_at, updated_at, context_json 
                 FROM chat_conversations 
                 WHERE user_id = ? 
                 ORDER BY updated_at DESC 
                 LIMIT 1
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             row = cursor.fetchone()
-        
+
         return self._conversation_from_row(row) if row else None
-    
+
     def clear_conversation(self, conversation_id, user_id):
         """Clear all messages from a conversation (user must own it)."""
         conv = self.get_conversation(conversation_id, user_id)
         if not conv:
             return False
-        
+
         try:
-            self.write_queue.put(("clear_conversation_messages", {"id": conversation_id}), block=False)
+            self.write_queue.put(
+                ("clear_conversation_messages", {"id": conversation_id}), block=False
+            )
             return True
         except queue.Full:
             return False
-    
+
     def _process_clear_conversation_messages(self, conn, data):
         """Internal: clear all messages for a conversation."""
         cursor = conn.cursor()
         cursor.execute("DELETE FROM chat_messages WHERE conversation_id = ?", (data["id"],))
-    
+
     def delete_conversation(self, conversation_id, user_id):
         """Delete a conversation and all its messages (user must own it)."""
         conv = self.get_conversation(conversation_id, user_id)
         if not conv:
             return False
-        
+
         try:
             self.write_queue.put(("delete_conversation", {"id": conversation_id}), block=False)
             return True
         except queue.Full:
             return False
-    
+
     def _process_delete_conversation(self, conn, data):
         """Internal: delete a conversation and its messages."""
         cursor = conn.cursor()
         cursor.execute("DELETE FROM chat_messages WHERE conversation_id = ?", (data["id"],))
         cursor.execute("DELETE FROM chat_conversations WHERE id = ?", (data["id"],))
-    
 
     def rename_conversation(self, conversation_id, user_id, new_title):
         """Rename a conversation (user must own it)."""
@@ -2583,13 +3215,16 @@ class SQLiteStorage:
         if not conv:
             return False
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         try:
-            self.write_queue.put(("rename_conversation", {
-                "id": conversation_id,
-                "title": new_title,
-                "updated_at": now
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "rename_conversation",
+                    {"id": conversation_id, "title": new_title, "updated_at": now},
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -2599,7 +3234,7 @@ class SQLiteStorage:
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE chat_conversations SET title = ?, updated_at = ? WHERE id = ?",
-            (data["title"], data["updated_at"], data["id"])
+            (data["title"], data["updated_at"], data["id"]),
         )
 
     def search_conversations(self, user_id, query, limit=20):
@@ -2607,7 +3242,8 @@ class SQLiteStorage:
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
             like_pattern = f"%{query}%"
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT DISTINCT c.id, c.user_id, c.title, c.created_at, c.updated_at, c.context_json
                 FROM chat_conversations c
                 LEFT JOIN chat_messages m ON m.conversation_id = c.id
@@ -2615,7 +3251,9 @@ class SQLiteStorage:
                   AND (c.title LIKE ? OR m.content LIKE ?)
                 ORDER BY c.updated_at DESC
                 LIMIT ?
-            """, (user_id, like_pattern, like_pattern, limit))
+            """,
+                (user_id, like_pattern, like_pattern, limit),
+            )
             rows = cursor.fetchall()
         return [self._conversation_from_row(row) for row in rows]
 
@@ -2649,7 +3287,8 @@ class SQLiteStorage:
         """Get all conversations for a user with message counts and last message, newest first."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT c.id, c.user_id, c.title, c.created_at, c.updated_at, c.context_json,
                        COALESCE(c.message_count, 0) as message_count,
                        c.last_message_content,
@@ -2658,7 +3297,9 @@ class SQLiteStorage:
                 WHERE c.user_id = ?
                 ORDER BY c.updated_at DESC
                 LIMIT ?
-            """, (user_id, limit))
+            """,
+                (user_id, limit),
+            )
             rows = cursor.fetchall()
         result = []
         for row in rows:
@@ -2672,13 +3313,16 @@ class SQLiteStorage:
     def update_conversation_title(self, conversation_id, title):
         """Update a conversation title (used for auto-title)."""
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         try:
-            self.write_queue.put(("rename_conversation", {
-                "id": conversation_id,
-                "title": title,
-                "updated_at": now
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "rename_conversation",
+                    {"id": conversation_id, "title": title, "updated_at": now},
+                ),
+                block=False,
+            )
         except queue.Full:
             pass
 
@@ -2694,6 +3338,7 @@ class SQLiteStorage:
         check-and-insert is atomic — no race condition with the write queue.
         """
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
 
         ev = event_data.get("event", {}) if isinstance(event_data, dict) else {}
@@ -2711,36 +3356,48 @@ class SQLiteStorage:
         event_time = ev.get("time") or now
         event_id = ev.get("event_id") or ""
 
-        fp = fingerprint or (event_data.get("metadata", {}).get("fingerprint") if isinstance(event_data, dict) else None)
+        fp = fingerprint or (
+            event_data.get("metadata", {}).get("fingerprint")
+            if isinstance(event_data, dict)
+            else None
+        )
         # Fallback: compute a fingerprint from event identity fields so the
         # unique index on (user_id, fingerprint) never sees NULL (SQLite
         # allows multiple NULLs under UNIQUE, which would defeat dedup).
         if not fp:
-            fp = _compute_fingerprint({
-                "host": host,
-                "event_id": event_id,
-                "time": event_time,
-                "process_name": process,
-            })
+            fp = _compute_fingerprint(
+                {
+                    "host": host,
+                    "event_id": event_id,
+                    "time": event_time,
+                    "process_name": process,
+                }
+            )
 
         # The _id field is the persisted database row id set by _attach_alert_fields.
         # Store it so the frontend can navigate to the exact alert on click.
         alert_id = event_data.get("_id") if isinstance(event_data, dict) else None
 
         try:
-            self.write_queue.put(("save_notification", {
-                "user_id": user_id,
-                "event_id": str(event_id),
-                "fingerprint": fp,
-                "severity": severity,
-                "title": title,
-                "host": host,
-                "process_name": process,
-                "mitre": mitre_label,
-                "event_time": event_time,
-                "alert_id": alert_id,
-                "created_at": now,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "save_notification",
+                    {
+                        "user_id": user_id,
+                        "event_id": str(event_id),
+                        "fingerprint": fp,
+                        "severity": severity,
+                        "title": title,
+                        "host": host,
+                        "process_name": process,
+                        "mitre": mitre_label,
+                        "event_time": event_time,
+                        "alert_id": alert_id,
+                        "created_at": now,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return None
@@ -2767,35 +3424,43 @@ class SQLiteStorage:
             mitre_val = ""
 
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT OR IGNORE INTO notifications (user_id, event_id, fingerprint, severity, title,
                                       host, process_name, mitre, event_time, created_at, alert_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            _sqlite_bind_safe(data.get("user_id")),
-            _sqlite_bind_safe(str(data.get("event_id", ""))),
-            _sqlite_bind_safe(data.get("fingerprint")),
-            _sqlite_bind_safe(data.get("severity")),
-            _sqlite_bind_safe(data.get("title")),
-            _sqlite_bind_safe(data.get("host")),
-            _sqlite_bind_safe(data.get("process_name")),
-            _sqlite_bind_safe(mitre_val),
-            _sqlite_bind_safe(data.get("event_time")),
-            _sqlite_bind_safe(data.get("created_at")),
-            _sqlite_bind_safe(data.get("alert_id") or data.get("id", "")),
-        ))
+        """,
+            (
+                _sqlite_bind_safe(data.get("user_id")),
+                _sqlite_bind_safe(str(data.get("event_id", ""))),
+                _sqlite_bind_safe(data.get("fingerprint")),
+                _sqlite_bind_safe(data.get("severity")),
+                _sqlite_bind_safe(data.get("title")),
+                _sqlite_bind_safe(data.get("host")),
+                _sqlite_bind_safe(data.get("process_name")),
+                _sqlite_bind_safe(mitre_val),
+                _sqlite_bind_safe(data.get("event_time")),
+                _sqlite_bind_safe(data.get("created_at")),
+                _sqlite_bind_safe(data.get("alert_id") or data.get("id", "")),
+            ),
+        )
 
     def get_today_notifications(self, user_id):
         """Get today's notifications for a user, newest first."""
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         # Use ISO 8601 format with T00:00:00Z so string comparison matches
         # created_at values like '2026-08-26T14:30:00.123456Z' correctly.
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, user_id, event_id, fingerprint, severity, title,
                        host, process_name, mitre, event_time, read, created_at,
                        alert_id
@@ -2803,33 +3468,47 @@ class SQLiteStorage:
                 WHERE user_id = ? AND created_at >= ?
                 ORDER BY created_at DESC
                 LIMIT 100
-            """, (user_id, today_start))
+            """,
+                (user_id, today_start),
+            )
             rows = cursor.fetchall()
         return [self._notification_from_row(row) for row in rows]
 
     def get_unread_count(self, user_id):
         """Get the count of unread notifications for today."""
-        from datetime import datetime, timezone
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) FROM notifications
                 WHERE user_id = ? AND read = 0 AND created_at >= ?
-            """, (user_id, today_start))
+            """,
+                (user_id, today_start),
+            )
             return cursor.fetchone()[0]
 
     def get_all_today_notifications(self):
         """Get ALL today's notifications (for legacy users without a database user_id)."""
-        from datetime import datetime, timezone
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT id, user_id, event_id, fingerprint, severity, title,
                        host, process_name, mitre, event_time, read, created_at,
                        alert_id
@@ -2837,31 +3516,46 @@ class SQLiteStorage:
                 WHERE created_at >= ?
                 ORDER BY created_at DESC
                 LIMIT 100
-            """, (today_start,))
+            """,
+                (today_start,),
+            )
             rows = cursor.fetchall()
         return [self._notification_from_row(row) for row in rows]
 
     def get_all_unread_count(self):
         """Get ALL unread notification count (for legacy users)."""
-        from datetime import datetime, timezone
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) FROM notifications
                 WHERE created_at >= ? AND read = 0
-            """, (today_start,))
+            """,
+                (today_start,),
+            )
             return cursor.fetchone()[0]
 
     def mark_notification_read(self, notification_id, user_id):
         """Mark a single notification as read."""
         try:
-            self.write_queue.put(("mark_notification_read", {
-                "id": notification_id,
-                "user_id": user_id,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "mark_notification_read",
+                    {
+                        "id": notification_id,
+                        "user_id": user_id,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -2871,15 +3565,21 @@ class SQLiteStorage:
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?",
-            (data["id"], data["user_id"])
+            (data["id"], data["user_id"]),
         )
 
     def mark_all_notifications_read(self, user_id):
         """Mark all of a user's notifications as read."""
         try:
-            self.write_queue.put(("mark_all_notifications_read", {
-                "user_id": user_id,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "mark_all_notifications_read",
+                    {
+                        "user_id": user_id,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -2889,7 +3589,7 @@ class SQLiteStorage:
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0",
-            (data["user_id"],)
+            (data["user_id"],),
         )
 
     @staticmethod
@@ -2921,8 +3621,7 @@ class SQLiteStorage:
     # always reflects the complete security event stream without backfill
     # gaps.
 
-    def get_derived_notifications(self, user_id, page=1, page_size=50,
-                                  severity_filter=None):
+    def get_derived_notifications(self, user_id, page=1, page_size=50, severity_filter=None):
         """Return today's notifications derived from the events table.
 
         Each notification is an alert from today joined with the user's
@@ -2930,10 +3629,14 @@ class SQLiteStorage:
 
         Returns dict: {items, total, unread_count, page, page_size, has_more}
         """
-        from datetime import datetime, timezone
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
 
         offset = (page - 1) * page_size
 
@@ -2941,8 +3644,7 @@ class SQLiteStorage:
         # Normal telemetry (Informational/Low/Medium) must NOT appear as notifications.
         NOTIFICATION_SEVERITIES = ("Critical", "High")
         effective_severities = [
-            s for s in (severity_filter or NOTIFICATION_SEVERITIES)
-            if s in NOTIFICATION_SEVERITIES
+            s for s in (severity_filter or NOTIFICATION_SEVERITIES) if s in NOTIFICATION_SEVERITIES
         ] or list(NOTIFICATION_SEVERITIES)
         placeholders = ",".join("?" for _ in effective_severities)
         severity_clause = f"AND e.severity IN ({placeholders})"
@@ -2953,10 +3655,7 @@ class SQLiteStorage:
             cursor = conn.cursor()
 
             # Total count
-            count_sql = (
-                "SELECT COUNT(*) FROM events e "
-                f"WHERE e.event_time >= ? {severity_clause}"
-            )
+            count_sql = f"SELECT COUNT(*) FROM events e WHERE e.event_time >= ? {severity_clause}"
             cursor.execute(count_sql, [today_start] + severity_params)
             total = cursor.fetchone()[0]
 
@@ -2995,19 +3694,21 @@ class SQLiteStorage:
             if sev not in ("Critical", "High", "Medium", "Low", "Informational"):
                 sev = "Informational"
 
-            items.append({
-                "id": row["id"],
-                "alert_id": row["id"],
-                "severity": sev,
-                "title": raw_title,
-                "host": row["host"] or "",
-                "process_name": row["process_name"] or "",
-                "process_id": row["process_id"] or "",
-                "mitre": row["mitre"] or "",
-                "event_time": row["event_time"] or "",
-                "event_id": row["event_id"] or "",
-                "read": bool(row["read_flag"]),
-            })
+            items.append(
+                {
+                    "id": row["id"],
+                    "alert_id": row["id"],
+                    "severity": sev,
+                    "title": raw_title,
+                    "host": row["host"] or "",
+                    "process_name": row["process_name"] or "",
+                    "process_id": row["process_id"] or "",
+                    "mitre": row["mitre"] or "",
+                    "event_time": row["event_time"] or "",
+                    "event_id": row["event_id"] or "",
+                    "read": bool(row["read_flag"]),
+                }
+            )
 
         return {
             "items": items,
@@ -3027,11 +3728,14 @@ class SQLiteStorage:
         """
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) FROM notifications 
                 WHERE user_id = ? AND read = 0 AND status != 'resolved'
                 AND LOWER(severity) IN ('critical', 'high')
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             return cursor.fetchone()[0] or 0
 
     def get_derived_total_today(self):
@@ -3039,10 +3743,14 @@ class SQLiteStorage:
 
         Only counts notification-worthy security alerts, not all telemetry.
         """
-        from datetime import datetime, timezone
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
 
         NOTIFICATION_SEVERITIES = ("Critical", "High")
         placeholders = ",".join("?" for _ in NOTIFICATION_SEVERITIES)
@@ -3061,14 +3769,21 @@ class SQLiteStorage:
         Updates the notifications table directly — the source of truth
         for notification read state.
         """
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         try:
-            self.write_queue.put(("mark_derived_read", {
-                "user_id": user_id,
-                "alert_id": alert_id,
-                "read_at": now,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "mark_derived_read",
+                    {
+                        "user_id": user_id,
+                        "alert_id": alert_id,
+                        "read_at": now,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -3095,18 +3810,29 @@ class SQLiteStorage:
         for notification read state. Blocks until the write is processed
         to ensure the database is updated before returning to the API.
         """
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        today_start = datetime.now(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        today_start = (
+            datetime.now(UTC)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         try:
             # Wait for the write to be queued (blocking with timeout)
-            self.write_queue.put(("mark_all_derived_read", {
-                "user_id": user_id,
-                "read_at": now,
-                "today_start": today_start,
-            }), block=True, timeout=5.0)
+            self.write_queue.put(
+                (
+                    "mark_all_derived_read",
+                    {
+                        "user_id": user_id,
+                        "read_at": now,
+                        "today_start": today_start,
+                    },
+                ),
+                block=True,
+                timeout=5.0,
+            )
             # Wait for the queue to process this item by joining
             # This ensures the write is committed before returning
             self.write_queue.join()
@@ -3155,7 +3881,8 @@ class SQLiteStorage:
         """
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
             SELECT
                 SUM(CASE WHEN LOWER(severity) = 'critical' THEN 1 ELSE 0 END) AS critical,
                 SUM(CASE WHEN LOWER(severity) = 'high' THEN 1 ELSE 0 END) AS high,
@@ -3163,7 +3890,9 @@ class SQLiteStorage:
                 COUNT(*) AS total
             FROM notifications
             WHERE user_id = ? AND read = 0 AND status != 'resolved'
-        """, (user_id,))
+        """,
+                (user_id,),
+            )
             row = cursor.fetchone()
             if not row:
                 return {"critical": 0, "high": 0, "system": 0, "total_attention": 0}
@@ -3176,14 +3905,21 @@ class SQLiteStorage:
 
     def acknowledge_notification(self, user_id, notification_id):
         """Mark a notification as acknowledged."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         try:
-            self.write_queue.put(("acknowledge_notification", {
-                "user_id": user_id,
-                "notification_id": notification_id,
-                "acknowledged_at": now,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "acknowledge_notification",
+                    {
+                        "user_id": user_id,
+                        "notification_id": notification_id,
+                        "acknowledged_at": now,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -3200,14 +3936,21 @@ class SQLiteStorage:
 
     def resolve_notification(self, user_id, notification_id):
         """Mark a notification as resolved."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         try:
-            self.write_queue.put(("resolve_notification", {
-                "user_id": user_id,
-                "notification_id": notification_id,
-                "resolved_at": now,
-            }), block=False)
+            self.write_queue.put(
+                (
+                    "resolve_notification",
+                    {
+                        "user_id": user_id,
+                        "notification_id": notification_id,
+                        "resolved_at": now,
+                    },
+                ),
+                block=False,
+            )
             return True
         except queue.Full:
             return False
@@ -3226,32 +3969,46 @@ class SQLiteStorage:
     # User Management (Authentication)
     # ------------------------------------------------------------------
 
-    def create_user(self, email: str, full_name: str, password_hash: str,
-                    status: str = "pending_verification", role: str = "analyst") -> dict:
+    def create_user(
+        self,
+        email: str,
+        full_name: str,
+        password_hash: str,
+        status: str = "pending_verification",
+        role: str = "analyst",
+    ) -> dict | None:
         """Create a new user account. Returns the created user dict."""
         import uuid
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         user_id = str(uuid.uuid4())
 
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
             try:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO users (id, email, full_name, password_hash, role,
                                       email_verified, status, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
-                """, (user_id, email, full_name, password_hash, role, status, now, now))
+                """,
+                    (user_id, email, full_name, password_hash, role, status, now, now),
+                )
                 conn.commit()
                 return {
-                    "id": user_id, "email": email, "full_name": full_name,
-                    "role": role, "status": status, "email_verified": False,
+                    "id": user_id,
+                    "email": email,
+                    "full_name": full_name,
+                    "role": role,
+                    "status": status,
+                    "email_verified": False,
                     "created_at": now,
                 }
             except sqlite3.IntegrityError:
                 return None
 
-    def get_user_by_email(self, email: str) -> dict:
+    def get_user_by_email(self, email: str) -> dict | None:
         """Get a user by email address."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
@@ -3259,19 +4016,26 @@ class SQLiteStorage:
                 "SELECT id, email, username, full_name, password_hash, role, "
                 "email_verified, status, created_at, updated_at, last_login "
                 "FROM users WHERE email = ?",
-                (email,)
+                (email,),
             )
             row = cursor.fetchone()
         if not row:
             return None
         return {
-            "id": row[0], "email": row[1], "username": row[2],
-            "full_name": row[3], "password_hash": row[4], "role": row[5],
-            "email_verified": bool(row[6]), "status": row[7],
-            "created_at": row[8], "updated_at": row[9],            "last_login": row[10],
+            "id": row[0],
+            "email": row[1],
+            "username": row[2],
+            "full_name": row[3],
+            "password_hash": row[4],
+            "role": row[5],
+            "email_verified": bool(row[6]),
+            "status": row[7],
+            "created_at": row[8],
+            "updated_at": row[9],
+            "last_login": row[10],
         }
 
-    def get_user_by_username(self, username: str) -> dict:
+    def get_user_by_username(self, username: str) -> dict | None:
         """Get a user by username."""
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
@@ -3279,16 +4043,23 @@ class SQLiteStorage:
                 "SELECT id, email, username, full_name, password_hash, role, "
                 "email_verified, status, created_at, updated_at, last_login "
                 "FROM users WHERE username = ?",
-                (username,)
+                (username,),
             )
             row = cursor.fetchone()
         if not row:
             return None
         return {
-            "id": row[0], "email": row[1], "username": row[2],
-            "full_name": row[3], "password_hash": row[4], "role": row[5],
-            "email_verified": bool(row[6]), "status": row[7], "created_at": row[8],
-            "updated_at": row[9], "last_login": row[10],
+            "id": row[0],
+            "email": row[1],
+            "username": row[2],
+            "full_name": row[3],
+            "password_hash": row[4],
+            "role": row[5],
+            "email_verified": bool(row[6]),
+            "status": row[7],
+            "created_at": row[8],
+            "updated_at": row[9],
+            "last_login": row[10],
         }
 
     def get_all_users(self) -> list:
@@ -3302,8 +4073,12 @@ class SQLiteStorage:
             rows = cursor.fetchall()
         return [
             {
-                "id": row[0], "email": row[1], "username": row[2],
-                "full_name": row[3], "role": row[4], "status": row[5],
+                "id": row[0],
+                "email": row[1],
+                "username": row[2],
+                "full_name": row[3],
+                "role": row[4],
+                "status": row[5],
             }
             for row in rows
         ]
@@ -3311,40 +4086,445 @@ class SQLiteStorage:
     def activate_user(self, user_id: str):
         """Activate a user after email verification."""
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "UPDATE users SET email_verified = 1, status = 'active', updated_at = ? WHERE id = ?",
-                (now, user_id)
+                (now, user_id),
             )
             conn.commit()
 
+    def create_auth_otp(
+        self,
+        user_id: str,
+        purpose: str,
+        otp_hash: str,
+        expires_at: str,
+        created_at: str,
+    ) -> bool:
+        """Persist a hashed, short-lived authentication OTP and invalidate prior codes."""
+        otp_id = secrets.token_urlsafe(24)
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute(
+                "DELETE FROM auth_otps WHERE user_id = ? AND purpose = ?",
+                (user_id, purpose),
+            )
+            conn.execute(
+                "INSERT INTO auth_otps (id, user_id, otp_hash, purpose, expires_at, attempts, used, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
+                (otp_id, user_id, otp_hash, purpose, expires_at, created_at),
+            )
+            conn.commit()
+        return True
+
+    def verify_auth_otp(
+        self, user_id: str, purpose: str, otp_hash: str, max_attempts: int = 5
+    ) -> dict:
+        """Verify a persisted OTP with expiration, attempt limits, and replay protection."""
+        now = datetime.now(UTC)
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT id, otp_hash, expires_at, attempts, used FROM auth_otps "
+                "WHERE user_id = ? AND purpose = ?",
+                (user_id, purpose),
+            ).fetchone()
+            if not row:
+                return {
+                    "success": False,
+                    "error": "No verification code found. Please request a new one.",
+                }
+            otp_id, stored_hash, expires_at_text, attempts, used = row
+            if used:
+                return {
+                    "success": False,
+                    "error": "This code has already been used. Please request a new one.",
+                }
+            expires_at = datetime.fromisoformat(expires_at_text.replace("Z", "+00:00"))
+            if now > expires_at:
+                conn.execute("DELETE FROM auth_otps WHERE id = ?", (otp_id,))
+                conn.commit()
+                return {
+                    "success": False,
+                    "error": "Verification code expired. Request a new code.",
+                }
+            attempts = int(attempts or 0) + 1
+            if attempts > max_attempts:
+                conn.execute("DELETE FROM auth_otps WHERE id = ?", (otp_id,))
+                conn.commit()
+                return {
+                    "success": False,
+                    "error": "Too many attempts. Please request a new code.",
+                }
+            conn.execute("UPDATE auth_otps SET attempts = ? WHERE id = ?", (attempts, otp_id))
+            if not hmac.compare_digest(stored_hash, otp_hash):
+                conn.commit()
+                return {
+                    "success": False,
+                    "error": f"Invalid code. {max(0, max_attempts - attempts)} attempts remaining.",
+                }
+            conn.execute("UPDATE auth_otps SET used = 1 WHERE id = ?", (otp_id,))
+            conn.commit()
+            return {"success": True, "message": "Code verified successfully."}
+
+    def auth_otp_cooldown_remaining(self, user_id: str, purpose: str, cooldown_seconds: int) -> int:
+        """Return persisted resend-cooldown time so restarts do not reset it."""
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT created_at FROM auth_otps WHERE user_id = ? AND purpose = ?",
+                (user_id, purpose),
+            ).fetchone()
+        if not row:
+            return 0
+        created_at = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        elapsed = (datetime.now(UTC) - created_at).total_seconds()
+        return max(0, int(cooldown_seconds - elapsed))
+
+    def invalidate_auth_otps(self, user_id: str, purpose: str | None = None) -> None:
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            if purpose:
+                conn.execute(
+                    "DELETE FROM auth_otps WHERE user_id = ? AND purpose = ?",
+                    (user_id, purpose),
+                )
+            else:
+                conn.execute("DELETE FROM auth_otps WHERE user_id = ?", (user_id,))
+            conn.commit()
+
+    def cleanup_expired_auth_otps(self) -> None:
+        now = datetime.now(UTC).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute("DELETE FROM auth_otps WHERE expires_at <= ?", (now,))
+            conn.commit()
+
+    def consume_totp_code(self, user_id: str, code_hash: str) -> bool:
+        """Persistently reject replay of an already-used TOTP code."""
+        now = datetime.now(UTC).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO used_totp_codes (user_id, code_hash, used_at) VALUES (?, ?, ?)",
+                    (user_id, code_hash, now),
+                )
+                conn.execute(
+                    "DELETE FROM used_totp_codes WHERE used_at < ?",
+                    ((datetime.now(UTC) - timedelta(minutes=10)).isoformat(),),
+                )
+                conn.commit()
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def create_totp_recovery_codes(self, user_id: str) -> list[str]:
+        """Generate ten recovery codes, storing only SHA-256 hashes."""
+        now = datetime.now(UTC).isoformat()
+        codes = [
+            "-".join((secrets.token_hex(4).upper(), secrets.token_hex(4).upper()))
+            for _ in range(10)
+        ]
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?", (user_id,))
+            for code in codes:
+                code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+                conn.execute(
+                    "INSERT INTO totp_recovery_codes (id, user_id, code_hash, used_at, created_at) VALUES (?, ?, ?, NULL, ?)",
+                    (secrets.token_urlsafe(24), user_id, code_hash, now),
+                )
+            conn.commit()
+        return codes
+
+    def consume_totp_recovery_code(self, user_id: str, code: str) -> bool:
+        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        now = datetime.now(UTC).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT id FROM totp_recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
+                (user_id, code_hash),
+            ).fetchone()
+            if not row:
+                return False
+            conn.execute("UPDATE totp_recovery_codes SET used_at = ? WHERE id = ?", (now, row[0]))
+            conn.commit()
+            return True
+
     def update_user_password(self, user_id: str, password_hash: str):
-        """Update a user's password hash."""
+        """Update password and revoke every token issued with the old password."""
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
-                (password_hash, now, user_id)
+                "UPDATE users SET password_hash = ?, updated_at = ?, "
+                "token_version = token_version + 1 WHERE id = ?",
+                (password_hash, now, user_id),
             )
             conn.commit()
+
+    def get_user_token_version(self, user_id: str):
+        """Read the current token version for a database-backed account."""
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT token_version FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def list_users_for_admin(self):
+        """Return account administration fields without credential material."""
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            rows = conn.execute(
+                "SELECT id, email, full_name, role, status FROM users ORDER BY email"
+            ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "email": row[1],
+                "full_name": row[2],
+                "role": row[3],
+                "status": row[4],
+            }
+            for row in rows
+        ]
+
+    def get_user_by_id(self, user_id: str) -> dict | None:
+        """Fetch one account record for authentication and authorization checks."""
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT id, email, username, full_name, role, email_verified, status, "
+                "totp_secret, totp_enabled, password_hash "
+                "FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "email": row[1],
+            "username": row[2],
+            "full_name": row[3],
+            "role": row[4],
+            "email_verified": bool(row[5]),
+            "status": row[6],
+            "totp_secret": row[7],
+            "totp_enabled": bool(row[8]),
+            "password_hash": row[9],
+        }
+
+    def update_user_totp(self, user_id: str, totp_secret: str, enabled: bool):
+        """Update TOTP settings for a user."""
+        from datetime import datetime
+
+        now = datetime.utcnow().isoformat() + "Z"
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute(
+                "UPDATE users SET totp_secret = ?, totp_enabled = ?, updated_at = ? WHERE id = ?",
+                (totp_secret, 1 if enabled else 0, now, user_id),
+            )
+            conn.commit()
+
+    def update_user_role(self, user_id: str, role: str) -> bool:
+        """Change an account role and revoke all access tokens for that user."""
+        from datetime import datetime
+
+        now = datetime.utcnow().isoformat() + "Z"
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            cursor = conn.execute(
+                "UPDATE users SET role = ?, updated_at = ?, token_version = token_version + 1 WHERE id = ?",
+                (role, now, user_id),
+            )
+            conn.commit()
+        return cursor.rowcount > 0
+
+    def record_audit_event(self, actor_id, action, target_type, target_id, details=None):
+        """Append one audit record. The database prevents later edits/deletes."""
+        from datetime import datetime
+
+        occurred_at = datetime.now(UTC).isoformat()
+        details_json = json.dumps(details or {}, ensure_ascii=False, separators=(",", ":"))
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute(
+                "INSERT INTO audit_logs "
+                "(occurred_at, actor_id, action, target_type, target_id, details_json) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    occurred_at,
+                    str(actor_id or "system"),
+                    str(action),
+                    str(target_type),
+                    str(target_id),
+                    details_json,
+                ),
+            )
+            conn.commit()
+
+    def get_audit_events(self, page=1, page_size=50):
+        """Return a bounded newest-first audit page and its record count."""
+        page = max(1, int(page))
+        page_size = min(200, max(1, int(page_size)))
+        offset = (page - 1) * page_size
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.row_factory = sqlite3.Row
+            total = conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
+            rows = conn.execute(
+                "SELECT audit_id, occurred_at, actor_id, action, target_type, target_id, details_json "
+                "FROM audit_logs ORDER BY audit_id DESC LIMIT ? OFFSET ?",
+                (page_size, offset),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["details"] = json.loads(item.pop("details_json"))
+            except (ValueError, TypeError):
+                item["details"] = {}
+                item.pop("details_json", None)
+            items.append(item)
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+    def revoke_token(self, token_id: str, expires_at: int):
+        """Persist a token revocation until that JWT expires."""
+        from datetime import datetime
+
+        now = int(time.time())
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute("DELETE FROM revoked_tokens WHERE expires_at <= ?", (now,))
+            conn.execute(
+                "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
+                (token_id, int(expires_at)),
+            )
+            conn.execute(
+                "UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE jti = ?",
+                (datetime.now(UTC).isoformat(), token_id),
+            )
+            conn.commit()
+
+    def is_token_revoked(self, token_id: str) -> bool:
+        """Check whether a JWT ID has been revoked."""
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ? AND expires_at > ?",
+                (token_id, int(time.time())),
+            ).fetchone()
+        return row is not None
+
+    def record_login_attempt(self, identifier: str, ip_address: str, success: bool):
+        """Record a login attempt (success or failure) for rate limiting."""
+        from datetime import datetime
+
+        attempted_at = datetime.now(UTC).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute(
+                "INSERT INTO login_attempts (identifier, ip_address, success, attempted_at) "
+                "VALUES (?, ?, ?, ?)",
+                (identifier, ip_address, 1 if success else 0, attempted_at),
+            )
+            conn.commit()
+
+    def get_failed_login_attempts(
+        self, identifier: str, ip_address: str | None = None, window_minutes: int = 15
+    ) -> int:
+        """Count failed login attempts for an identifier (and optionally IP) within a time window."""
+        from datetime import datetime, timedelta
+
+        cutoff = (datetime.now(UTC) - timedelta(minutes=window_minutes)).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            if ip_address:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM login_attempts "
+                    "WHERE identifier = ? AND ip_address = ? AND success = 0 AND attempted_at >= ?",
+                    (identifier, ip_address, cutoff),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM login_attempts "
+                    "WHERE identifier = ? AND success = 0 AND attempted_at >= ?",
+                    (identifier, cutoff),
+                ).fetchone()
+        return row[0] if row else 0
+
+    def create_auth_session(self, token_id, user_id, subject, expires_at):
+        """Persist session metadata without storing the bearer token itself."""
+        from datetime import datetime
+
+        created_at = datetime.now(UTC).isoformat()
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.execute(
+                "INSERT INTO auth_sessions (jti, user_id, subject, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (token_id, user_id, str(subject), created_at, int(expires_at)),
+            )
+            conn.execute(
+                "DELETE FROM auth_sessions WHERE expires_at < ?",
+                (int(time.time()) - 30 * 24 * 60 * 60,),
+            )
+            conn.commit()
+
+    def list_auth_sessions(self, user_id, subject, page=1, page_size=50, include_all=False):
+        """List active or historical session metadata, never bearer secrets."""
+        page = max(1, int(page))
+        page_size = min(100, max(1, int(page_size)))
+        offset = (page - 1) * page_size
+        now = int(time.time())
+        ownership = "1=1" if include_all else "(user_id = ? OR (user_id IS NULL AND subject = ?))"
+        params = [] if include_all else [user_id, str(subject)]
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            conn.row_factory = sqlite3.Row
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM auth_sessions WHERE {ownership}", params
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT jti, user_id, subject, created_at, expires_at, revoked_at "
+                f"FROM auth_sessions WHERE {ownership} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                params + [page_size, offset],
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["active"] = item["revoked_at"] is None and item["expires_at"] > now
+            items.append(item)
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+    def revoke_auth_session(self, token_id, actor_user_id, actor_subject, allow_admin=False):
+        """Revoke a session only for its owner or an administrator."""
+        from datetime import datetime
+
+        now_text = datetime.now(UTC).isoformat()
+        now_epoch = int(time.time())
+        with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
+            row = conn.execute(
+                "SELECT user_id, subject, expires_at FROM auth_sessions WHERE jti = ?",
+                (token_id,),
+            ).fetchone()
+            if not row:
+                return False
+            owned = (row[0] and row[0] == actor_user_id) or (
+                row[0] is None and row[1] == str(actor_subject)
+            )
+            if not owned and not allow_admin:
+                return False
+            conn.execute(
+                "UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE jti = ?",
+                (now_text, token_id),
+            )
+            if row[2] > now_epoch:
+                conn.execute(
+                    "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
+                    (token_id, row[2]),
+                )
+            conn.commit()
+        return True
 
     def update_user_last_login(self, user_id: str):
         """Update user's last login timestamp."""
         from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE users SET last_login = ? WHERE id = ?",
-                (now, user_id)
-            )
+            cursor.execute("UPDATE users SET last_login = ? WHERE id = ?", (now, user_id))
             conn.commit()
-
-
 
     # ------------------------------------------------------------------
     # Search history (user-isolated)
@@ -3356,8 +4536,9 @@ class SQLiteStorage:
         If the same query already exists for this user, bump its use_count
         and last_used_at instead of inserting a duplicate.
         """
-        from datetime import datetime
         import uuid
+        from datetime import datetime
+
         now = datetime.utcnow().isoformat() + "Z"
         with sqlite3.connect(self.db_path, timeout=self.sqlite_timeout) as conn:
             cursor = conn.cursor()
@@ -3391,7 +4572,13 @@ class SQLiteStorage:
             )
             rows = cursor.fetchall()
         return [
-            {"id": r[0], "query": r[1], "created_at": r[2], "last_used_at": r[3], "use_count": r[4]}
+            {
+                "id": r[0],
+                "query": r[1],
+                "created_at": r[2],
+                "last_used_at": r[3],
+                "use_count": r[4],
+            }
             for r in rows
         ]
 
@@ -3417,17 +4604,21 @@ class SQLiteStorage:
     # Search: categorized results across all data sources
     # ------------------------------------------------------------------
 
-    def search_all_categorized(self, query: str, user_id: str = None, page: int = 1, page_size: int = 50):
+    def search_all_categorized(
+        self, query: str, user_id: str | None = None, page: int = 1, page_size: int = 50
+    ):
         """Search across events, alerts, cases and return categorized results.
 
         Returns a dict with counts and paginated results per category.
         """
         import time
+
         start_total = time.time()
-        from app.search.search_engine import search_engine
-        from app.search.query_parser import query_parser
-        from app.mitre.mitre_engine import mitre_engine
         from app.core.logger import get_module_logger
+        from app.mitre.mitre_engine import mitre_engine
+        from app.search.query_parser import query_parser
+        from app.search.search_engine import search_engine
+
         logger = get_module_logger("sqlite_storage.search")
 
         # Parse query - measure timing
@@ -3435,7 +4626,7 @@ class SQLiteStorage:
         parsed = query_parser.parse(query)
         ast = parsed["ast"]
         time_range = parsed.get("time_range")
-        logger.info(f"Query parsing took: {(time.time() - start_parse)*1000:.2f}ms")
+        logger.info(f"Query parsing took: {(time.time() - start_parse) * 1000:.2f}ms")
 
         # Events / alerts (same table, different status)
         start_events_search = time.time()
@@ -3446,7 +4637,9 @@ class SQLiteStorage:
         event_result = self.search_events(where, params, limit=page_size, offset=offset)
         event_total = event_result["total"]
         events = event_result["results"]
-        logger.info(f"Event search (page {page}, {page_size} results) took: {(time.time() - start_events_search)*1000:.2f}ms, found {event_total} total events")
+        logger.info(
+            f"Event search (page {page}, {page_size} results) took: {(time.time() - start_events_search) * 1000:.2f}ms, found {event_total} total events"
+        )
 
         # Categorize events into events vs alerts
         start_categorize = time.time()
@@ -3491,7 +4684,7 @@ class SQLiteStorage:
                 alert_items.append(item)
             else:
                 event_items.append(item)
-        logger.info(f"Event categorization took: {(time.time() - start_categorize)*1000:.2f}ms")
+        logger.info(f"Event categorization took: {(time.time() - start_categorize) * 1000:.2f}ms")
 
         # MITRE technique details from the engine's lookup table
         start_mitre = time.time()
@@ -3503,14 +4696,16 @@ class SQLiteStorage:
         for mid in mitre_ids:
             entry = technique_map.get(mid)
             if entry:
-                mitre_details.append({
-                    "id": mid,
-                    "name": entry.get("technique", mid),
-                    "tactic": entry.get("tactic", ""),
-                })
+                mitre_details.append(
+                    {
+                        "id": mid,
+                        "name": entry.get("technique", mid),
+                        "tactic": entry.get("tactic", ""),
+                    }
+                )
             else:
                 mitre_details.append({"id": mid, "name": mid, "tactic": ""})
-        logger.info(f"MITRE processing took: {(time.time() - start_mitre)*1000:.2f}ms")
+        logger.info(f"MITRE processing took: {(time.time() - start_mitre) * 1000:.2f}ms")
 
         # Cases search - optimize with server-side pagination and proper offset
         start_cases = time.time()
@@ -3537,14 +4732,15 @@ class SQLiteStorage:
                 case_items = [dict(zip(cols, row)) for row in rows]
         except Exception as e:
             logger.error(f"Case search failed: {e}")
-            pass
-        logger.info(f"Case search took: {(time.time() - start_cases)*1000:.2f}ms")
+        logger.info(f"Case search took: {(time.time() - start_cases) * 1000:.2f}ms")
 
         # Already paginated on server-side, no need to re-slice
         paginated_events = event_items + alert_items
 
-        total_time = (time.time() - start_total)*1000
-        logger.info(f"Total search_all_categorized execution: {total_time:.2f}ms for query: '{query}'")
+        total_time = (time.time() - start_total) * 1000
+        logger.info(
+            f"Total search_all_categorized execution: {total_time:.2f}ms for query: '{query}'"
+        )
 
         return {
             "events": {"total": event_total, "results": paginated_events[:page_size]},
@@ -3561,14 +4757,16 @@ class SQLiteStorage:
     # Add the new operations to the writer thread's switch statement
     def _start_writer_thread(self):
         """Start the single database writer thread - eliminates all lock contention"""
+
         def writer_loop():
             print("[SQLite] Single database writer thread started")
-            
+
             # Create a single long-lived connection for all writes. Retry the
             # initial connect + pragmas briefly: right after a fresh database
             # is created a concurrent connection can still hold the file, and
             # the writer thread must never die silently at startup.
             import time as _time
+
             write_conn = None
             for _attempt in range(20):
                 try:
@@ -3596,14 +4794,14 @@ class SQLiteStorage:
                     try:
                         # Wait up to 0.1s for an item, then loop back
                         item = self.write_queue.get(timeout=0.1)
-                        
+
                         if item is None:  # Shutdown signal
                             write_conn.commit()
                             break
-                            
+
                         # Process the queued write operation
                         op_type, data = item
-                        
+
                         if op_type == "save_event":
                             self._process_save_event(write_conn, data)
                         elif op_type == "save_state":
@@ -3665,10 +4863,10 @@ class SQLiteStorage:
                             cursor.execute("DELETE FROM chat_messages")
                             write_conn.commit()
                             print("[SQLite] Database cleared")
-                            
+
                         # Mark task as done
                         self.write_queue.task_done()
-                        
+
                     except queue.Empty:
                         # Periodically commit to persist writes
                         write_conn.commit()
@@ -3679,6 +4877,7 @@ class SQLiteStorage:
                         # queue item done, and (for sync barriers) release the
                         # caller so flush() can never hang waiting on an error.
                         print(f"[SQLite] Writer thread error ({op_type}): {e}")
+                        self.write_failures += 1
                         if op_type == "sync" and isinstance(data, dict):
                             barrier = data.get("barrier")
                             if barrier is not None:
@@ -3688,11 +4887,17 @@ class SQLiteStorage:
                         except Exception:
                             pass
                         continue
-                        
+
+            write_conn.close()
             print("[SQLite] Database writer thread stopped")
-        
+
         self.writer_thread = threading.Thread(target=writer_loop, daemon=True)
         self.writer_thread.start()
+
+
+def create_sqlite_storage(db_path: str | None = None) -> SQLiteStorage:
+    """Factory function to create SQLiteStorage with configurable database path."""
+    return SQLiteStorage(db_path)
 
 
 sqlite_storage = SQLiteStorage()

@@ -15,12 +15,16 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
 
 # =========================
 # Runtime data & logs
 # =========================
 data/
 backend/data/
+runtime/
 *.log
 socra_test_server.log
 *.db
@@ -34,6 +38,7 @@ socra_test_server.log
 node_modules/
 frontend/dist/
 .vite/
+frontend/eslint-report.json
 
 # =========================
 # Dev scripts with hardcoded credentials

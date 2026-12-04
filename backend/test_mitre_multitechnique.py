@@ -2,8 +2,10 @@
 Test script to verify multi-technique MITRE mapping functionality
 Tests both single and multiple MITRE IDs to ensure backward compatibility
 """
+
 from app.mitre.mitre_engine import MitreEngine
-from app.registry.windows_event_registry import build_mitre_block, resolve_mitre
+from app.registry.windows_event_registry import build_mitre_block
+
 
 def test_build_mitre_block():
     print("=" * 70)
@@ -25,7 +27,7 @@ def test_build_mitre_block():
     print(f"   Result type: {type(multi_blocks)}")
     print(f"   Number of blocks: {len(multi_blocks)}")
     for i, block in enumerate(multi_blocks):
-        print(f"   Block {i+1}: {block}")
+        print(f"   Block {i + 1}: {block}")
     assert isinstance(multi_blocks, list), "Multiple MITRE IDs should return a list"
     assert len(multi_blocks) == 2, "Should return 2 blocks for 2 IDs"
     assert multi_blocks[0]["id"] == "T1059.001", "First ID should be preserved"
@@ -45,12 +47,13 @@ def test_build_mitre_block():
     print(f"   Result type: {type(mixed_blocks)}")
     print(f"   Number of blocks: {len(mixed_blocks)}")
     for i, block in enumerate(mixed_blocks):
-        print(f"   Block {i+1}: {block}")
+        print(f"   Block {i + 1}: {block}")
     assert isinstance(mixed_blocks, list), "Mixed IDs should return a list"
     assert len(mixed_blocks) == 2, "Should return 2 blocks for 2 IDs"
     assert mixed_blocks[0]["id"] == "T1070.001", "Valid ID should be preserved"
     assert mixed_blocks[1]["id"] == "Unmapped", "Unknown ID should be 'Unmapped'"
     print("   ✓ Mixed IDs test passed")
+
 
 def test_mitre_engine_map():
     print("\n" + "=" * 70)
@@ -64,7 +67,7 @@ def test_mitre_engine_map():
     detection_single = {
         "mitre": {"id": "T1059.001"},
         "detection": "PowerShell Execution",
-        "severity": "High"
+        "severity": "High",
     }
     result_single = mitre_engine.map(detection_single)
     print(f"   Result type: {type(result_single)}")
@@ -79,13 +82,13 @@ def test_mitre_engine_map():
     detection_multi_str = {
         "mitre": ["T1059.001", "T1059.003"],
         "detection": "Command Execution",
-        "severity": "Critical"
+        "severity": "Critical",
     }
     result_multi_str = mitre_engine.map(detection_multi_str)
     print(f"   Result type: {type(result_multi_str)}")
     print(f"   Number of blocks: {len(result_multi_str)}")
     for i, block in enumerate(result_multi_str):
-        print(f"   Block {i+1}: {block}")
+        print(f"   Block {i + 1}: {block}")
     assert isinstance(result_multi_str, list), "Engine should return a list"
     assert len(result_multi_str) == 2, "Should return 2 blocks for 2 IDs"
     print("   ✓ List of MITRE IDs test passed")
@@ -95,26 +98,27 @@ def test_mitre_engine_map():
     detection_multi_dict = {
         "mitre": [
             {"id": "T1059.001", "tactic": "Execution", "technique": "PowerShell"},
-            {"id": "T1059.003", "tactic": "Execution", "technique": "Windows Command Shell"}
+            {
+                "id": "T1059.003",
+                "tactic": "Execution",
+                "technique": "Windows Command Shell",
+            },
         ],
         "detection": "Multiple Command Techniques",
-        "severity": "Critical"
+        "severity": "Critical",
     }
     result_multi_dict = mitre_engine.map(detection_multi_dict)
     print(f"   Result type: {type(result_multi_dict)}")
     print(f"   Number of blocks: {len(result_multi_dict)}")
     for i, block in enumerate(result_multi_dict):
-        print(f"   Block {i+1}: {block}")
+        print(f"   Block {i + 1}: {block}")
     assert isinstance(result_multi_dict, list), "Engine should return a list"
     assert len(result_multi_dict) == 2, "Should return 2 blocks for 2 dicts"
     print("   ✓ List of MITRE dicts test passed")
 
     # Test 4: Detection with no MITRE data (should map from detection name)
     print("\n4. Testing detection with no MITRE data:")
-    detection_none = {
-        "detection": "Unknown Detection",
-        "severity": "Low"
-    }
+    detection_none = {"detection": "Unknown Detection", "severity": "Low"}
     result_none = mitre_engine.map(detection_none)
     print(f"   Result type: {type(result_none)}")
     print(f"   Result: {result_none}")
@@ -128,13 +132,14 @@ def test_mitre_engine_map():
     detection_empty = {
         "mitre": "",
         "detection": "Empty MITRE Event",
-        "severity": "Informational"
+        "severity": "Informational",
     }
     result_empty = mitre_engine.map(detection_empty)
     print(f"   Result: {result_empty}")
     assert isinstance(result_empty, list), "Engine should return a list"
     assert result_empty[0]["id"] == "Unmapped", "Empty string should be unmapped"
     print("   ✓ Empty MITRE string test passed")
+
 
 if __name__ == "__main__":
     print("Running MITRE multi-technique validation tests...")

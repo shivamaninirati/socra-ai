@@ -2,21 +2,20 @@ import logging
 
 from fastapi import APIRouter, Depends
 
-from app.auth.dependencies import get_current_user
 from app.analytics.analytics_engine import analytics_engine
+from app.auth.dependencies import get_current_user
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/analytics",
-    tags=["Analytics"],
-    dependencies=[Depends(get_current_user)]
+    prefix="/analytics", tags=["Analytics"], dependencies=[Depends(get_current_user)]
 )
 
 
 # ------------------------------------------------------
 # Complete Dashboard
 # ------------------------------------------------------
+
 
 @router.get("/dashboard")
 def dashboard():
@@ -46,19 +45,17 @@ def dashboard():
 # Total Events
 # ------------------------------------------------------
 
+
 @router.get("/total-events")
 def total_events():
 
-    return {
-
-        "total_events": analytics_engine.total_events()
-
-    }
+    return {"total_events": analytics_engine.total_events()}
 
 
 # ------------------------------------------------------
 # Severity Distribution
 # ------------------------------------------------------
+
 
 @router.get("/severity")
 def severity():
@@ -70,47 +67,39 @@ def severity():
 # Top Hosts
 # ------------------------------------------------------
 
+
 @router.get("/top-hosts")
 def top_hosts():
 
-    return {
-
-        "hosts": analytics_engine.top_hosts()
-
-    }
+    return {"hosts": analytics_engine.top_hosts()}
 
 
 # ------------------------------------------------------
 # Top Processes
 # ------------------------------------------------------
 
+
 @router.get("/top-processes")
 def top_processes():
 
-    return {
-
-        "processes": analytics_engine.top_processes()
-
-    }
+    return {"processes": analytics_engine.top_processes()}
 
 
 # ------------------------------------------------------
 # Top Event IDs
 # ------------------------------------------------------
 
+
 @router.get("/top-eventids")
 def top_eventids():
 
-    return {
-
-        "event_ids": analytics_engine.top_event_ids()
-
-    }
+    return {"event_ids": analytics_engine.top_event_ids()}
 
 
 # ------------------------------------------------------
 # MITRE Distribution
 # ------------------------------------------------------
+
 
 @router.get("/mitre")
 def mitre():
@@ -121,6 +110,7 @@ def mitre():
 # ------------------------------------------------------
 # Events Per Hour
 # ------------------------------------------------------
+
 
 @router.get("/events-per-hour")
 def events_per_hour():

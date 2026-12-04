@@ -11,58 +11,65 @@ import {
 } from "lucide-react";
 
 import api from "../services/api";
-
 import PageHeader from "../components/ui/PageHeader";
+import Dropdown from "../components/ui/Dropdown";
 
-/* ── Relative time helper ─────────────────────────────────────────── */
-
-function relativeTime(dateStr) {
-
-  if (!dateStr) return "";
-
-  const now = Date.now();
-
-  const then = new Date(dateStr).getTime();
-
-  if (isNaN(then)) return "";
-
-  const diff = now - then;
-
-  if (diff < 0) return "Just now";
-
-  const sec = Math.floor(diff / 1000);
-
-  if (sec < 60) return "Just now";
-
-  const min = Math.floor(sec / 60);
-
-  if (min < 60) return `${min} min ago`;
-
-  const hr = Math.floor(min / 60);
-
-  if (hr < 24) return `${hr}h ago`;
-
-  const day = Math.floor(hr / 24);
-
-  if (day === 1) return "Yesterday";
-
-  if (day < 7) return `${day}d ago`;
-
-  const week = Math.floor(day / 7);
-
-  if (week < 4) return `${week}w ago`;
-
-  return new Date(dateStr).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-
-}
+const monotonicNow = () => performance.now();
 
 /* ── Component ────────────────────────────────────────────────────── */
+
+function StructuredMessage({ content }) {
+  const lines = String(content || "").split("\n");
+  const elements = [];
+  let bulletItems = [];
+
+  const flushBullets = (key) => {
+    if (!bulletItems.length) return;
+    elements.push(
+      <ul key={key} className="my-2 list-disc space-y-1 pl-5 marker:text-cyan-400">
+        {bulletItems.map((item, index) => <li key={`${key}-${index}`}>{item}</li>)}
+      </ul>
+    );
+    bulletItems = [];
+  };
+
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushBullets(`bullets-${index}`);
+      elements.push(<div key={`gap-${index}`} className="h-2" />);
+      return;
+    }
+    if (trimmed.startsWith("## ")) {
+      flushBullets(`bullets-${index}`);
+      elements.push(
+        <h3 key={`heading-${index}`} className="mt-3 text-xs font-bold uppercase tracking-wider text-cyan-300 first:mt-0">
+          {trimmed.slice(3)}
+        </h3>
+      );
+      return;
+    }
+    if (trimmed.startsWith("- ") || trimmed.startsWith("• ")) {
+      bulletItems.push(trimmed.replace(/^[-•]\s*/, ""));
+      return;
+    }
+    flushBullets(`bullets-${index}`);
+    elements.push(<p key={`text-${index}`} className="text-[13px] leading-6 text-slate-200">{trimmed}</p>);
+  });
+  flushBullets("bullets-end");
+
+  return <div className="space-y-0.5">{elements}</div>;
+}
 
 function AIChat() {
 
   const [question, setQuestion] = useState("");
 
   const [messages, setMessages] = useState([]);
+
+  const [chatMode, setChatMode] = useState(() =>
+    localStorage.getItem("socra_ai_chat_mode") === "ollama" ? "ollama" : "socra_local"
+  );
 
   const [currentConversationId, setCurrentConversationId] = useState(null);
 
@@ -71,6 +78,8 @@ function AIChat() {
   const [loadingHistory, setLoadingHistory] = useState(true);
 
   const [loadError, setLoadError] = useState(null);
+
+  const [aiStatus, setAiStatus] = useState({ checking: true, available: false });
 
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -88,8 +97,6 @@ function AIChat() {
 
   const [abortController, setAbortController] = useState(null);
 
-  const [tick, setTick] = useState(0); // forces re-render for live timestamps
-
   // FIFO message queue for non-blocking chat processing.
 
   // The refs are the source of truth for the worker (so it can be driven
@@ -102,11 +109,15 @@ function AIChat() {
 
   const [isProcessing, setIsProcessing] = useState(false);
 
+  const [activeElapsedMs, setActiveElapsedMs] = useState(0);
+
   const messageQueueRef = useRef([]);
 
   const processingRef = useRef(false);
 
   const currentConversationIdRef = useRef(null);
+
+  const conversationCreationRef = useRef(null);
 
   const messagesEndRef = useRef(null);
 
@@ -114,19 +125,7 @@ function AIChat() {
 
   const sidebarRef = useRef(null);
 
-  const menuRefs = useRef({});
-
   const STORAGE_KEY = "socra_ai_selected_conversation";
-
-  /* ── Live timestamp updater — re-render every 30s ──────────── */
-
-  useEffect(() => {
-
-    const interval = setInterval(() => setTick((t) => t + 1), 30000);
-
-    return () => clearInterval(interval);
-
-  }, []);
 
   /* ── Scroll to bottom ─────────────────────────────────────────── */
 
@@ -138,38 +137,67 @@ function AIChat() {
 
   useEffect(() => { scrollToBottom(); }, [messages, scrollToBottom]);
 
-  /* ── Load conversations on mount ─────────────────────────────── */
-
-  useEffect(() => { initializeChat(); }, []);
-
-  /* ── Close menus on outside click ────────────────────────────── */
-
   useEffect(() => {
+    let active = true;
+    api.get("/ai/health")
+      .then(({ data }) => {
+        if (active) {
+          setAiStatus({
+            checking: false,
+            available: Boolean(data?.available && data?.model_installed),
+            provider: data?.provider || "AI provider",
+            model: data?.model || "",
+            mode: data?.mode || "offline_deterministic",
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setAiStatus({ checking: false, available: false });
+      });
 
-    const handler = (e) => {
+    return () => {
+      active = false;
+    };
+  }, []);
 
-      if (activeMenuId && sidebarRef.current && !sidebarRef.current.contains(e.target)) {
+  /* ── Load messages for a specific conversation ──────────────── */
 
-        setActiveMenuId(null);
+  const loadConversationMessages = async (conversationId) => {
+
+    try {
+
+      const resp = await api.get(`/ai/conversations/${conversationId}`);
+
+      if (resp.data?.success) {
+
+        setMessages(resp.data.messages || []);
+
+        setCurrentConversationId(conversationId);
+        currentConversationIdRef.current = conversationId;
+
+        localStorage.setItem(STORAGE_KEY, conversationId);
+
+        setLoadError(null);
+
+      } else {
+
+        setLoadError("Unable to load conversation.");
 
       }
 
-    };
+    } catch (error) {
 
-    document.addEventListener("mousedown", handler);
+      console.error("Failed to load conversation:", error);
 
-    return () => document.removeEventListener("mousedown", handler);
+      setLoadError("Unable to load conversation.");
 
-  }, [activeMenuId]);
+    }
+
+  };
 
   /* ── Initialize: load list + restore selected conversation ───── */
 
-  const initializeChat = async () => {
-
-    setLoadingHistory(true);
-
-    setLoadError(null);
-
+  const initializeChat = useCallback(async () => {
     try {
 
       const resp = await api.get("/ai/conversations");
@@ -203,6 +231,7 @@ function AIChat() {
       } else {
 
         setCurrentConversationId(null);
+        currentConversationIdRef.current = null;
 
         setMessages([]);
 
@@ -215,12 +244,16 @@ function AIChat() {
       setLoadError("Unable to load conversation history.");
 
     } finally {
-
       setLoadingHistory(false);
-
     }
+  }, []);
 
-  };
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void initializeChat();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initializeChat]);
 
   /* ── Refresh conversation list WITHOUT changing selected conv ── */
 
@@ -244,40 +277,6 @@ function AIChat() {
 
   };
 
-  /* ── Load messages for a specific conversation ──────────────── */
-
-  const loadConversationMessages = async (conversationId) => {
-
-    try {
-
-      const resp = await api.get(`/ai/conversations/${conversationId}`);
-
-      if (resp.data?.success) {
-
-        setMessages(resp.data.messages || []);
-
-        setCurrentConversationId(conversationId);
-
-        localStorage.setItem(STORAGE_KEY, conversationId);
-
-        setLoadError(null);
-
-      } else {
-
-        setLoadError("Unable to load conversation.");
-
-      }
-
-    } catch (error) {
-
-      console.error("Failed to load conversation:", error);
-
-      setLoadError("Unable to load conversation.");
-
-    }
-
-  };
-
   /* ── Click a conversation from the list ─────────────────────── */
 
   const selectConversation = async (conversationId) => {
@@ -290,40 +289,51 @@ function AIChat() {
 
   };
 
+  const ensureConversation = async () => {
+    if (currentConversationIdRef.current) return currentConversationIdRef.current;
+
+    if (!conversationCreationRef.current) {
+      conversationCreationRef.current = api
+        .post("/ai/conversations/new", { title: "New Conversation" })
+        .then((resp) => {
+          if (!resp.data?.success || !resp.data?.conversation?.id) {
+            throw new Error(resp.data?.error || "Could not create a saved chat.");
+          }
+
+          const newConv = {
+            ...resp.data.conversation,
+            message_count: 0,
+            last_message_content: "",
+          };
+          currentConversationIdRef.current = newConv.id;
+          setCurrentConversationId(newConv.id);
+          setConversations((prev) => [newConv, ...prev.filter((item) => item.id !== newConv.id)]);
+          localStorage.setItem(STORAGE_KEY, newConv.id);
+          return newConv.id;
+        })
+        .finally(() => {
+          conversationCreationRef.current = null;
+        });
+    }
+
+    return conversationCreationRef.current;
+  };
+
   /* ── Create new conversation ─────────────────────────────────── */
 
   const createNewConversation = async () => {
+    currentConversationIdRef.current = null;
+    setCurrentConversationId(null);
+    setMessages([]);
+    localStorage.removeItem(STORAGE_KEY);
 
     try {
-
-      const resp = await api.post("/ai/conversations/new", { title: "New Investigation" });
-
-      if (resp.data?.success) {
-
-        const newConv = resp.data.conversation;
-
-        newConv.message_count = 0;
-
-        newConv.last_message_content = "";
-
-        setConversations((prev) => [newConv, ...prev]);
-
-        setMessages([]);
-
-        setCurrentConversationId(newConv.id);
-
-        localStorage.setItem(STORAGE_KEY, newConv.id);
-
-        textareaRef.current?.focus();
-
-      }
-
+      await ensureConversation();
+      textareaRef.current?.focus();
     } catch (error) {
-
       console.error("Failed to create new conversation:", error);
-
+      setLoadError("Unable to create a new chat. Please try again.");
     }
-
   };
 
   /* ── Core queue processor: processes messages one at a time ───── */
@@ -346,19 +356,21 @@ function AIChat() {
 
     setMessageQueue([...messageQueueRef.current]);
 
-    const { id, userMessage, conversationId } = currentMessage;
+    const { id, userMessage, conversationId, mode } = currentMessage;
 
     const controller = new AbortController();
 
     setAbortController(controller);
+
+    let responseStartedAt = null;
+    let elapsedTimer = null;
 
     try {
 
       // Mark the user message as processing (not queued anymore)
 
       setMessages((prev) => prev.map((msg) =>
-
-        msg.id === id ? { ...msg, status: "processing" } : msg
+        msg.id === id || msg.requestId === id ? { ...msg, status: "processing" } : msg
 
       ));
 
@@ -370,115 +382,77 @@ function AIChat() {
 
       // Use streaming endpoint for faster perceived latency
 
-      const resp = await api.post(
+      const apiBase = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "/api" : "http://127.0.0.1:8000");
+      const token = localStorage.getItem("token");
+      responseStartedAt = monotonicNow();
+      setActiveElapsedMs(0);
+      elapsedTimer = window.setInterval(() => {
+        setActiveElapsedMs(monotonicNow() - responseStartedAt);
+      }, 100);
+      const response = await fetch(`${apiBase}/ai/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ question: userMessage, conversation_id: convId, mode }),
+        signal: controller.signal,
+      });
 
-        "/ai/chat/stream",
+      // Read the SSE stream incrementally instead of waiting for the whole response.
 
-        { question: userMessage, conversation_id: convId },
+      if (!response.ok) throw new Error(`Chat request failed (${response.status})`);
+      if (!response.body) throw new Error("Streaming response is unavailable.");
 
-        { signal: controller.signal, responseType: "text" }
-
-      );
-
-      // Handle streaming response (SSE)
-
-      const text = resp.data;
-
-      const lines = text.split("\n");
-
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
       let fullAnswer = "";
+      const appendAssistantChunk = (chunk) => {
+        if (!chunk) return;
+        fullAnswer += chunk;
+        setMessages((prev) => prev.map((msg) =>
+          msg.requestId === id ? { ...msg, content: fullAnswer, status: "processing" } : msg
+        ));
+      };
 
-      let assistantMessageId = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
 
-      for (const line of lines) {
-
-        if (line.startsWith("data: ")) {
-
-          const data = line.slice(6);
-
-          if (data === "[DONE]") break;
-
-          if (data.trim()) {
-
-            fullAnswer += data;
-
-            // Update the assistant message incrementally
-
-            setMessages((prev) => {
-
-              const idx = prev.findIndex(m => m.id === id);
-
-              if (idx === -1) return prev;
-
-              return prev.map((msg, i) =>
-
-                i === idx ? { ...msg, status: "processing", content: fullAnswer } : msg
-
-              );
-
-            });
-
+        let separator = buffer.indexOf("\n\n");
+        while (separator >= 0) {
+          const event = buffer.slice(0, separator);
+          buffer = buffer.slice(separator + 2);
+          const eventType = event.split("\n").find((line) => line.startsWith("event: "))?.slice(7);
+          for (const line of event.split("\n")) {
+            if (!line.startsWith("data: ")) continue;
+            const data = line.slice(6);
+            if (data === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(data);
+              if (eventType === "metrics" && Number.isFinite(parsed?.response_time_ms)) {
+                setMessages((prev) => prev.map((msg) =>
+                  msg.requestId === id ? { ...msg, responseTimeMs: parsed.response_time_ms } : msg
+                ));
+              } else {
+                appendAssistantChunk(parsed);
+              }
+            } catch {
+              if (eventType !== "metrics") appendAssistantChunk(data);
+            }
           }
-
+          separator = buffer.indexOf("\n\n");
         }
 
+        if (done) break;
       }
 
-      // The backend returns the id it created/used for this exchange.
-
-      // Note: With streaming, the conversation_id is handled server-side
-
-      // Append the reply for THIS message (and clear its status chip).
-
-      if (fullAnswer.includes("SOCRA AI Unavailable") || fullAnswer.includes("Unable to contact Ollama")) {
-
-        setMessages((prev) => [
-
-          ...prev.map((msg) =>
-
-            msg.id === id ? { ...msg, status: "failed" } : msg
-
-          ),
-
-          {
-
-            role: "assistant",
-
-            content: fullAnswer || "Unable to generate a response. Please try again.",
-
-            time: new Date().toISOString(),
-
-            status: "failed",
-
-          },
-
-        ]);
-
-      } else if (fullAnswer) {
-
-        setMessages((prev) => [
-
-          ...prev.map((msg) =>
-
-            msg.id === id ? { ...msg, status: "completed" } : msg
-
-          ),
-
-          {
-
-            role: "assistant",
-
-            content: fullAnswer,
-
-            time: new Date().toISOString(),
-
-            status: "completed",
-
-          },
-
-        ]);
-
-      }
+      const failed = fullAnswer.includes("SOCRA AI Unavailable") || fullAnswer.includes("Unable to contact Ollama");
+      setMessages((prev) => prev.map((msg) => {
+        if (msg.id === id || msg.requestId === id) return { ...msg, status: failed ? "failed" : "completed" };
+        return msg;
+      }));
 
       // Refresh the sidebar list (title/preview) without touching messages.
 
@@ -492,7 +466,9 @@ function AIChat() {
 
         setMessages((prev) => prev.map((msg) =>
 
-          msg.id === id ? { ...msg, status: "cancelled" } : msg
+          msg.id === id || msg.requestId === id
+            ? { ...msg, status: "cancelled", content: msg.role === "assistant" ? "Generation stopped." : msg.content }
+            : msg
 
         ));
 
@@ -502,31 +478,23 @@ function AIChat() {
 
         setMessages((prev) => prev.map((msg) =>
 
-          msg.id === id ? { ...msg, status: "failed" } : msg
-
+          msg.id === id || msg.requestId === id
+            ? { ...msg, status: "failed", content: msg.role === "assistant" ? "Unable to generate a response. Please try again." : msg.content }
+            : msg
         ));
-
-        setMessages((prev) => [
-
-          ...prev,
-
-          {
-
-            role: "assistant",
-
-            content: "Unable to generate a response. Please try again.",
-
-            time: new Date().toISOString(),
-
-            status: "failed",
-
-          },
-
-        ]);
 
       }
 
     } finally {
+
+      if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
+      if (responseStartedAt !== null) {
+        const responseTimeMs = Math.round(monotonicNow() - responseStartedAt);
+        setMessages((prev) => prev.map((msg) =>
+          msg.requestId === id && msg.responseTimeMs == null ? { ...msg, responseTimeMs } : msg
+        ));
+      }
+      setActiveElapsedMs(0);
 
       setAbortController(null);
 
@@ -550,17 +518,15 @@ function AIChat() {
 
   const askAI = async (text = question) => {
 
-    if (!text.trim()) return;    const userMessage = text.trim();
+    if (!text.trim()) return;
+
+    const userMessage = text.trim();
 
     setQuestion("");
 
     // Create unique ID for tracking this message in queue
 
-    const messageId = crypto.randomUUID
-
-      ? crypto.randomUUID()
-
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const messageId = globalThis.crypto.randomUUID();
 
     // Immediately show user message in UI with QUEUED status
 
@@ -578,25 +544,49 @@ function AIChat() {
 
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const assistantMessage = {
+      role: "assistant",
+      content: "",
+      time: new Date().toISOString(),
+      status: "queued",
+      requestId: messageId,
+      mode: chatMode,
+    };
 
-    // Add to FIFO queue (ref = worker's source of truth, state = render mirror)
+    setMessages((prev) => [...prev, userMsg, assistantMessage]);
 
-    messageQueueRef.current.push({
-
-      id: messageId,
-
-      userMessage,
-
-      conversationId: currentConversationId,
-
-    });
-
-    setMessageQueue([...messageQueueRef.current]);
-
-    // Start processing immediately if the worker is idle — never blocks.
-
-    processQueue();
+    try {
+      // Persist the conversation before sending so every message belongs to a
+      // stable conversation and appears in Recent Chats, including first use.
+      const conversationId = await ensureConversation();
+      const shortTitle = userMessage.length > 48
+        ? `${userMessage.slice(0, 45).trimEnd()}...`
+        : userMessage;
+      setConversations((prev) => {
+        const existing = prev.find((item) => item.id === conversationId);
+        const updated = {
+          ...(existing || {}),
+          id: conversationId,
+          title: existing?.title === "New Conversation" || !existing?.title
+            ? shortTitle
+            : existing.title,
+          last_message_content: userMessage,
+          message_count: (existing?.message_count || 0) + 1,
+        };
+        return [updated, ...prev.filter((item) => item.id !== conversationId)];
+      });
+      messageQueueRef.current.push({ id: messageId, userMessage, conversationId, mode: chatMode });
+      setMessageQueue([...messageQueueRef.current]);
+      processQueue();
+    } catch (error) {
+      console.error("Could not save chat before sending:", error);
+      setMessages((prev) => prev.map((msg) =>
+        msg.id === messageId || msg.requestId === messageId
+          ? { ...msg, status: "failed", content: msg.role === "assistant" ? "Could not save this message. Please try again." : msg.content }
+          : msg
+      ));
+      setLoadError("Could not save this chat. Check your connection and try again.");
+    }
 
   };
 
@@ -634,15 +624,24 @@ function AIChat() {
 
   };
 
+  const changeChatMode = (mode) => {
+    setChatMode(mode);
+    localStorage.setItem("socra_ai_chat_mode", mode);
+  };
+
   /* ── Delete conversation ─────────────────────────────────────── */
 
   const deleteConversation = async (convId) => {
 
     try {
 
-      await api.delete(`/ai/conversations/${convId}`);
+      const response = await api.delete(`/ai/conversations/${convId}`);
+      if (!response.data?.success) {
+        throw new Error(response.data?.error || "The conversation was not deleted.");
+      }
 
       setConversations((prev) => prev.filter((c) => c.id !== convId));
+      setSearchResults((prev) => prev === null ? null : prev.filter((c) => c.id !== convId));
 
       if (currentConversationId === convId) {
 
@@ -653,6 +652,7 @@ function AIChat() {
         else {
 
           setCurrentConversationId(null);
+          currentConversationIdRef.current = null;
 
           setMessages([]);
 
@@ -665,6 +665,7 @@ function AIChat() {
     } catch (error) {
 
       console.error("Failed to delete conversation:", error);
+      setLoadError(error.message || "Failed to delete conversation. Please try again.");
 
     }
 
@@ -680,11 +681,17 @@ function AIChat() {
 
     try {
 
-      await api.delete("/ai/conversations");
+      const response = await api.delete("/ai/conversations");
+      if (!response.data?.success) {
+        throw new Error(response.data?.error || "The conversations were not deleted.");
+      }
 
       setConversations([]);
+      setSearchResults(null);
+      setSearchQuery("");
 
       setCurrentConversationId(null);
+      currentConversationIdRef.current = null;
 
       setMessages([]);
 
@@ -693,11 +700,30 @@ function AIChat() {
     } catch (error) {
 
       console.error("Failed to delete all conversations:", error);
+      setLoadError(error.message || "Failed to delete conversations. Please try again.");
 
     }
 
     setDeleteAllConfirm(false);
 
+  };
+
+  const clearCurrentConversation = async () => {
+    if (!currentConversationId) return;
+    if (isProcessing || messageQueueRef.current.length > 0) stopGeneration();
+
+    try {
+      const response = await api.post(`/ai/conversations/${currentConversationId}/clear`);
+      if (!response.data?.success) {
+        throw new Error(response.data?.error || "The conversation was not cleared.");
+      }
+      setMessages([]);
+      setLoadError(null);
+      await refreshConversationList();
+    } catch (error) {
+      console.error("Failed to clear conversation:", error);
+      setLoadError(error.message || "Failed to clear conversation. Please try again.");
+    }
   };
 
   /* ── Rename conversation ─────────────────────────────────────── */
@@ -708,13 +734,17 @@ function AIChat() {
 
     try {
 
-      await api.patch(`/ai/conversations/${convId}`, { title: renameValue.trim() });
+      const response = await api.patch(`/ai/conversations/${convId}`, { title: renameValue.trim() });
+      if (!response.data?.success) {
+        throw new Error(response.data?.error || "The conversation was not renamed.");
+      }
 
       setConversations((prev) => prev.map((c) => c.id === convId ? { ...c, title: renameValue.trim() } : c));
 
     } catch (error) {
 
       console.error("Failed to rename conversation:", error);
+      setLoadError(error.message || "Failed to rename conversation. Please try again.");
 
     }
 
@@ -932,97 +962,50 @@ function AIChat() {
 
                       /* ── Conversation row ─────────────────────── */
 
-                      <button
-
-                        onClick={() => selectConversation(conv.id)}
-
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-all duration-100 flex items-center gap-2 ${
-
-                          isActive
-
-                            ? "bg-cyan-600/15 border border-cyan-500/25 text-slate-200"
-
-                            : "border border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 hover:border-slate-700/30"
-
-                        }`}
-
-                      >
-
-                        <MessageSquare size={12} className="shrink-0 opacity-50" />
-
-                        <div className="flex-1 min-w-0">
-
-                          <div className="flex items-center gap-2">
-
-                            <span className="truncate font-semibold text-[11px] leading-tight">{conv.title || "New Investigation"}</span>
-
-                          </div>
-
-                          {truncatedPreview && (
-
-                            <p className="text-[10px] text-slate-600 truncate leading-tight mt-0.5">{truncatedPreview}</p>
-
-                          )}
-
-                        </div>
-
-                        {/* ⋮ Actions button */}
-
-                        <div
-
-                          className="shrink-0 relative"
-
-                          onClick={(e) => e.stopPropagation()}
-
+                      <div className={`w-full rounded-lg px-2.5 py-2 text-xs transition-all duration-100 flex items-center gap-2 ${
+                        isActive
+                          ? "bg-cyan-600/15 border border-cyan-500/25 text-slate-200"
+                          : "border border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 hover:border-slate-700/30"
+                      }`}>
+                        <button
+                          onClick={() => selectConversation(conv.id)}
+                          className="min-w-0 flex-1 text-left flex items-center gap-2"
                         >
-
+                          <MessageSquare size={12} className="shrink-0 opacity-50" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-semibold text-[11px] leading-tight">{conv.title || "New Investigation"}</span>
+                            {truncatedPreview && (
+                              <span className="mt-0.5 block truncate text-[10px] leading-tight text-slate-600">{truncatedPreview}</span>
+                            )}
+                          </span>
+                        </button>
+                        <div className="shrink-0 relative" onClick={(event) => event.stopPropagation()}>
                           <button
-
+                            aria-label={`Chat actions for ${conv.title || "chat"}`}
                             onClick={() => setActiveMenuId(activeMenuId === conv.id ? null : conv.id)}
-
                             className="p-1 rounded text-slate-600 hover:text-slate-300 hover:bg-slate-700/50 transition-colors"
-
                           >
-
                             <MoreVertical size={12} />
-
                           </button>
-
                           {activeMenuId === conv.id && (
-
                             <div className="absolute right-0 top-full mt-1 z-50 bg-slate-800 border border-slate-700 rounded-lg shadow-2xl shadow-black/50 py-1 min-w-[120px]">
-
                               <button
-
                                 onClick={() => startRename(conv.id)}
-
                                 className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-slate-300 hover:bg-slate-700/80 hover:text-white transition-colors"
-
                               >
-
                                 <Pencil size={11} />Rename
-
                               </button>
-
                               <button
-
                                 onClick={() => { setDeleteConfirm(conv.id); setActiveMenuId(null); }}
-
                                 className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors"
-
                               >
-
                                 <Trash2 size={11} />Delete
-
                               </button>
-
                             </div>
-
                           )}
-
                         </div>
 
-                      </button>
+                      </div>
 
                     )}
 
@@ -1042,17 +1025,46 @@ function AIChat() {
 
         <div className="xl:col-span-3 bg-slate-900/20 border border-slate-800/80 rounded-xl p-5 shadow-sm backdrop-blur-sm flex flex-col h-[calc(100vh-14rem)] relative">
 
-          <div className="flex items-center justify-between pb-3 border-b border-slate-900/50 mb-4 shrink-0 z-10">
+          <div className="relative z-30 flex items-center justify-between pb-3 border-b border-slate-900/50 mb-4 shrink-0">
 
             <div>
 
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">SOCRA AI Conversation Terminal</h2>
+              <h2 className="text-sm font-semibold text-slate-200">SOCRA AI</h2>
 
-              <p className="text-[11px] text-slate-500 font-medium mt-0.5">Cryptographic session telemetry pipe initialized.</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Cybersecurity investigation assistant</p>
+
+              <p className={`mt-1 flex items-center gap-1.5 text-[10px] ${
+                chatMode === "socra_local" || aiStatus.available ? "text-emerald-400" : "text-amber-400"
+              }`}>
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  chatMode === "socra_local" || aiStatus.available ? "bg-emerald-400" : "bg-amber-400"
+                }`} />
+                {chatMode === "socra_local"
+                  ? "SOCRA Local AI · deterministic rules + local references"
+                  : aiStatus.checking
+                    ? "Checking Ollama…"
+                    : aiStatus.available
+                      ? `Ollama available${aiStatus.model ? ` · ${aiStatus.model}` : ""}`
+                      : "Ollama unavailable · local SOC functions remain available"}
+              </p>
 
             </div>
 
             <div className="flex items-center gap-2">
+
+              <div className="flex items-center gap-2">
+                <span className="hidden text-[10px] font-semibold text-slate-400 sm:inline">AI mode</span>
+                <Dropdown
+                  value={chatMode}
+                  onChange={changeChatMode}
+                  options={[
+                    { value: "socra_local", label: "SOCRA Local AI" },
+                    { value: "ollama", label: "Ollama" },
+                  ]}
+                  ariaLabel="AI chat mode"
+                  className="w-40 sm:w-44"
+                />
+              </div>
 
               <button onClick={createNewConversation} className="xl:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600/20 border border-slate-700/60 text-slate-300 text-xs font-bold transition-all duration-150">
 
@@ -1063,19 +1075,10 @@ function AIChat() {
               {currentConversationId && (
 
                 <button
-
                   onClick={() => {
-
-                    if (window.confirm("Clear all messages in this conversation?"))
-
-                      api.post(`/ai/conversations/${currentConversationId}/clear`).then(() => {
-
-                        setMessages([]);
-
-                        refreshConversationList();
-
-                      });
-
+                    if (window.confirm("Clear all messages in this conversation?")) {
+                      void clearCurrentConversation();
+                    }
                   }}
 
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/40 border border-slate-800/80 text-slate-400 hover:text-red-400 text-xs font-bold transition-all duration-150"
@@ -1088,25 +1091,87 @@ function AIChat() {
 
               )}
 
+              {conversations.length > 0 && (
+                <button
+                  onClick={() => setDeleteAllConfirm(true)}
+                  aria-label="Delete all chats"
+                  title="Delete all chats"
+                  className="xl:hidden flex items-center justify-center rounded-lg border border-slate-800/80 bg-slate-900/40 p-2 text-slate-400 hover:text-red-400"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+
             </div>
 
           </div>
 
+          <div className="mb-3 flex items-center gap-2 overflow-x-auto pb-1 xl:hidden">
+            <button
+              onClick={createNewConversation}
+              className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-200"
+            >
+              + New chat
+            </button>
+            {conversations.map((conv) => (
+              <div key={conv.id} className="flex max-w-56 shrink-0 items-center rounded-lg border border-slate-700 bg-slate-900/50">
+                <button
+                  onClick={() => selectConversation(conv.id)}
+                  className={`min-w-0 truncate rounded-l-lg px-3 py-2 text-xs ${
+                    currentConversationId === conv.id
+                      ? "bg-cyan-500/10 text-cyan-100"
+                      : "text-slate-400"
+                  }`}
+                  title={conv.title || "New Chat"}
+                >
+                  {conv.title || "New Chat"}
+                </button>
+                <button
+                  aria-label={`Delete ${conv.title || "chat"}`}
+                  title="Delete chat"
+                  onClick={() => setDeleteConfirm(conv.id)}
+                  className="shrink-0 rounded-r-lg px-2 py-2 text-slate-500 hover:bg-red-500/10 hover:text-red-300"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+
           {/* Messages area */}
 
-          <div className="flex-1 overflow-y-auto space-y-4 pr-1 mb-4 z-10" style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}>
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-y-auto space-y-4 pr-1 mb-4 z-10 custom-scrollbar" style={{ scrollbarWidth: "thin" }}>
 
             {messages.length === 0 && !loadingHistory && (
 
-              <div className="h-full flex flex-col items-center justify-center text-xs font-medium text-slate-600 font-mono">
+              <div className="h-full flex flex-col items-center justify-center px-4 text-slate-600">
 
-                <Bot size={40} className="text-slate-700 mb-3 animate-pulse" />
+                <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-500/20 bg-cyan-500/10">
 
-                <p>[ Waiting for remote model execution prompts... ]</p>
+                  <Bot size={24} className="text-cyan-300" />
 
-                <div className="mt-4 text-center max-w-md">
+                </div>
 
-                  <p className="text-[10px] text-slate-600 leading-relaxed">Type a question below to begin an investigation.</p>
+                <h2 className="mb-2 text-lg font-semibold text-slate-200">How can I help investigate?</h2>
+
+                <p className="mb-6 max-w-md text-center text-xs text-slate-500">Ask for an alert explanation, MITRE mapping, investigation workflow, or Windows event analysis.</p>
+
+                <div className="grid w-full max-w-2xl grid-cols-1 gap-2 md:grid-cols-3">
+
+                  {[
+                    ["SOC overview", "Summarize today's SOC status from local data"],
+                    ["Recent alerts", "Show recent alerts and detections"],
+                    ["Cases", "List recent cases"],
+                    ["Investigations", "Show active investigations"],
+                    ["Analyze a failed login", "Explain a repeated Windows 4625 failure from IP 192.0.2.10"],
+                    ["Explain process activity", "Explain Windows Event 4688 and how to investigate suspicious process creation"],
+                    ["Build response steps", "Create an evidence-preserving incident investigation checklist for a suspected brute-force attack"],
+                  ].map(([title, prompt]) => (
+                    <button key={title} onClick={() => askAI(prompt)} className="rounded-xl border border-slate-700/80 bg-slate-900/40 p-3 text-left text-xs text-slate-300 transition hover:border-cyan-500/40 hover:bg-slate-800/60">
+                      <span className="mb-1 block font-semibold text-slate-200">{title}</span>
+                      <span className="line-clamp-2 text-[11px] text-slate-500">{prompt}</span>
+                    </button>
+                  ))}
 
                 </div>
 
@@ -1118,21 +1183,26 @@ function AIChat() {
 
               <div key={index} className={`flex w-full ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
 
-                <div className={`max-w-[85%] rounded-xl px-4 py-2.5 text-xs leading-relaxed border select-text ${
+                <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 select-text ${
 
                   msg.role === "user"
 
-                    ? "bg-cyan-600/10 border-slate-700/60 text-cyan-200 shadow-sm"
+                    ? "bg-cyan-600/15 border border-cyan-500/20 text-cyan-100 shadow-sm"
 
-                    : "bg-slate-950/40 border-slate-800/80 text-slate-300"
+                    : "w-full border-b border-slate-800/60 pb-5 text-slate-200"
 
                 }`}>
 
                   <div className="flex items-center gap-2 mb-1.5 text-[10px] opacity-60 font-mono font-bold">
 
-                    {msg.role === "assistant" ? <Bot size={12} className="text-slate-300" /> : <Send size={11} className="text-slate-300" />}
-
-                    <span>{msg.role === "user" ? "ANALYST" : "SOCRA_CORE_AI"}</span>
+                      {msg.role === "assistant" ? <Bot size={12} className="text-slate-300" /> : <Send size={11} className="text-slate-300" />}
+                      <span>{msg.role === "user" ? "ANALYST" : msg.mode === "ollama" && !msg.content?.includes("Ollama is unavailable") ? "OLLAMA" : "SOCRA LOCAL AI"}</span>
+                    {msg.role === "assistant" && (msg.responseTimeMs != null || (msg.status === "processing" && isProcessing)) && (
+                      <span className="text-cyan-300/80">
+                        &bull; {msg.mode === "ollama" ? "Ollama response" : "Local response"}{" "}
+                        {((msg.responseTimeMs ?? activeElapsedMs) / 1000).toFixed(1)}s
+                      </span>
+                    )}
 
                     <span>&bull;</span>
 
@@ -1148,11 +1218,17 @@ function AIChat() {
 
                   </div>
 
-                  <p className="whitespace-pre-wrap font-mono tracking-wide text-slate-200 selection:bg-slate-700/50">
-
-                    {msg.content}
-
-                  </p>
+                  {msg.role === "assistant" ? (
+                    <div className="selection:bg-cyan-500/20">
+                      {msg.content
+                        ? <StructuredMessage content={msg.content} />
+                        : <span className="animate-pulse text-xs text-slate-400">{msg.status === "queued" ? "Waiting to respond…" : "Thinking…"}</span>}
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap text-[13px] leading-6 text-slate-200 selection:bg-cyan-500/20">
+                      {msg.content}
+                    </div>
+                  )}
 
                 </div>
 
@@ -1196,7 +1272,7 @@ function AIChat() {
 
               <span>{loadError}</span>
 
-              <button onClick={() => { setLoadError(null); initializeChat(); }} className="flex items-center gap-1 px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[10px] font-bold">
+              <button onClick={() => { setLoadError(null); setLoadingHistory(true); initializeChat(); }} className="flex items-center gap-1 px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[10px] font-bold">
 
                 <RotateCcw size={10} />Retry
 
@@ -1208,9 +1284,9 @@ function AIChat() {
 
           {/* Input area */}
 
-          <div className="pt-4 border-t border-slate-900/50 shrink-0 z-10">
+          <div className="mx-auto w-full max-w-3xl pt-4 border-t border-slate-900/50 shrink-0 z-10">
 
-            <div className="relative flex items-end bg-slate-950/40 border border-slate-800 rounded-xl overflow-hidden focus-within:border-cyan-500/50 transition-colors duration-150">
+            <div className="relative flex items-end rounded-2xl border border-slate-700/80 bg-slate-950/60 shadow-lg shadow-black/10 overflow-hidden focus-within:border-cyan-500/50 transition-colors duration-150">
 
               <textarea
 

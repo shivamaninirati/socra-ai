@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 
 import PageHeader from "../components/ui/PageHeader";
-
+import Dropdown from "../components/ui/Dropdown";
 import api from "../services/api";
 
 import { useSettings } from "../context/SettingsContext";
@@ -58,7 +58,7 @@ const errTone = {
 
 };
 
-function ToggleSwitch({ checked, onChange, label }) {
+function ToggleSwitch({ checked, onChange, label, disabled = false }) {
 
   return (
 
@@ -69,10 +69,9 @@ function ToggleSwitch({ checked, onChange, label }) {
         type="checkbox"
 
         checked={checked}
-
         onChange={(e) => onChange(e.target.checked)}
-
-        className="sr-only peer"
+        disabled={disabled}
+        className="sr-only peer disabled:cursor-not-allowed"
 
       />
 
@@ -131,6 +130,70 @@ function Settings() {
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState("");
+  const [updateStatus, setUpdateStatus] = useState(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiError, setAiError] = useState("");
+
+  const updateAISettings = async (patch) => {
+    const current = status?.ai || {};
+    setAiSaving(true);
+    setAiError("");
+    try {
+      const response = await api.post("/settings/ai", {
+        ollama_enabled: current.ollama_enabled ?? true,
+        local_only_mode: current.local_only_mode ?? true,
+        model: current.model || "llama3:latest",
+        ...patch,
+      });
+      setStatus((previous) => ({
+        ...previous,
+        ai: response.data || {},
+      }));
+    } catch (err) {
+      setAiError(
+        err.response?.data?.detail ||
+          "Unable to update AI settings. Administrator access may be required."
+      );
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const testAIConnection = async () => {
+    setAiTesting(true);
+    setAiError("");
+    try {
+      const response = await api.post("/settings/ai/test");
+      setStatus((previous) => ({
+        ...previous,
+        ai: { ...previous?.ai, ...response.data },
+      }));
+    } catch (err) {
+      setAiError(
+        err.response?.data?.detail || "The AI connectivity test could not complete."
+      );
+    } finally {
+      setAiTesting(false);
+    }
+  };
+
+  const checkForUpdates = async () => {
+    setCheckingUpdates(true);
+    setUpdateStatus(null);
+    try {
+      const response = await api.get("/settings/updates/status");
+      setUpdateStatus(response.data || {});
+    } catch (err) {
+      setUpdateStatus({
+        status: "unavailable",
+        detail: err.response?.data?.detail || "Update check could not be completed.",
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
 
   const loadStatus = useCallback(async () => {
 
@@ -174,7 +237,7 @@ function Settings() {
 
   const wsTone = status?.websocket?.status === "Live" ? okTone : warnTone;
 
-  const aiTone = status?.ai?.available ? okTone : errTone;
+  const aiTone = status?.ai?.available ? okTone : warnTone;
 
   const dbTone = status?.database?.status === "ok" ? okTone : errTone;
 
@@ -257,6 +320,54 @@ function Settings() {
       {/* 2. MAIN CONFIGURATION OVERLAY CANVAS */}
 
       <div className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-6 shadow-sm backdrop-blur-sm mt-6 space-y-8">
+
+        <section aria-labelledby="updates-heading" className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="updates-heading" className="text-sm font-bold text-slate-100">Software updates</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Check the configured GitHub repository. Updates are never downloaded or installed automatically.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={checkForUpdates}
+              disabled={checkingUpdates}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={checkingUpdates ? "animate-spin" : ""} />
+              Check for updates
+            </button>
+          </div>
+          {updateStatus && (
+            <div className="mt-4 text-sm" role="status" aria-live="polite">
+              {updateStatus.update_available ? (
+                <p className="text-amber-300">
+                  Version {updateStatus.available_version} is available (installed: {updateStatus.current_version}).
+                  {" "}
+                  {updateStatus.release_url && (
+                    <a
+                      className="underline underline-offset-2 hover:text-amber-100"
+                      href={updateStatus.release_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Review release notes and download
+                    </a>
+                  )}
+                  {" "}Installation remains a manual, user-approved action.
+                </p>
+              ) : updateStatus.status === "unavailable" ? (
+                <p className="text-amber-300">{updateStatus.detail || "Update service is unavailable."}</p>
+              ) : (
+                <p className="text-green-300">
+                  SOCRA AI {updateStatus.current_version} is up to date.
+                  {updateStatus.available_version && ` Latest configured release: ${updateStatus.available_version}.`}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* --- GENERAL SETTINGS SECTION --- */}
 
@@ -482,7 +593,7 @@ function Settings() {
 
                 label="AI Engine (Ollama)"
 
-                value={status?.ai?.available ? "Available" : "Unavailable"}
+                value={status?.ai?.available ? "Ollama available" : "Offline deterministic"}
 
                 detail={aiDetail}
 
@@ -500,7 +611,7 @@ function Settings() {
 
                 detail={modelDetail}
 
-                tone={status?.ai?.available ? okTone : errTone}
+                tone={status?.ai?.available ? okTone : warnTone}
 
               />
 
@@ -520,6 +631,79 @@ function Settings() {
 
             </div>
 
+          )}
+
+          {!loading && status && (
+            <section aria-labelledby="ai-controls-heading" className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h3 id="ai-controls-heading" className="text-sm font-bold text-slate-100">AI provider and privacy</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Deterministic SOC functions work without AI. Provider controls are process-local and reset to environment configuration after a backend restart.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={testAIConnection}
+                  disabled={aiTesting || aiSaving}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={aiTesting ? "animate-spin" : ""} />
+                  Test Ollama
+                </button>
+              </div>
+
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-800 p-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-200">Enable Ollama</p>
+                    <p className="mt-1 text-xs text-slate-500">Disable model requests without affecting collection or local detections.</p>
+                  </div>
+                  <ToggleSwitch
+                    label="Enable Ollama"
+                    checked={Boolean(status.ai.ollama_enabled)}
+                    disabled={aiSaving || aiTesting}
+                    onChange={(value) => updateAISettings({ ollama_enabled: value })}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-800 p-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-200">Local-only privacy</p>
+                    <p className="mt-1 text-xs text-slate-500">Prevents external IOC lookups and remote Ollama requests.</p>
+                  </div>
+                  <ToggleSwitch
+                    label="Local-only privacy"
+                    checked={Boolean(status.ai.local_only_mode)}
+                    disabled={aiSaving || aiTesting}
+                    onChange={(value) => updateAISettings({ local_only_mode: value })}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 max-w-md">
+                <label className="mb-2 block text-xs font-semibold text-slate-300" htmlFor="ollama-model">
+                  Ollama model
+                </label>
+                <Dropdown
+                  id="ollama-model"
+                  ariaLabel="Ollama model"
+                  value={status.ai.model || "llama3:latest"}
+                  disabled={aiSaving || aiTesting}
+                  onChange={(model) => updateAISettings({ model })}
+                  options={[...new Set([status.ai.model || "llama3:latest", ...(status.ai.models || [])])].map((model) => ({
+                    value: model,
+                    label: model,
+                  }))}
+                />
+                <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                  {status.ai.models?.length ? "Select a model detected on the Ollama service." : "No models detected yet; llama3:latest remains the default."}
+                </p>
+              </div>
+
+              {aiError && <p role="alert" className="mt-3 text-xs text-red-300">{aiError}</p>}
+              {aiSaving && <p role="status" className="mt-3 text-xs text-slate-400">Saving provider settings…</p>}
+            </section>
           )}
 
           {!loading && status && (

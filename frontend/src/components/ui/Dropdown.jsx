@@ -7,6 +7,7 @@ function Dropdown({
   options,
   placeholder = "Select…",
   ariaLabel = "",
+  id,
   className = "",
   menuClassName = "",
   searchable = false,
@@ -75,7 +76,11 @@ function Dropdown({
   }, [open]);
 
   useEffect(() => {
-    if (!open) setSearchQuery("");
+    if (!open) {
+      // Intentional reset when the external open state changes.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSearchQuery("");
+    }
   }, [open]);
 
   useEffect(() => {
@@ -241,6 +246,8 @@ function Dropdown({
 
   useEffect(() => {
     if (activeIndex >= filteredOptions.length) {
+      // Intentional bounds correction after filtered options change.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveIndex(Math.max(0, filteredOptions.length - 1));
     }
   }, [filteredOptions.length, activeIndex]);
@@ -254,6 +261,7 @@ function Dropdown({
     >
       <button
         ref={triggerRef}
+        id={id}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -312,7 +320,7 @@ function Dropdown({
 
       {open && (
         <div
-          className={`absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-lg border border-slate-800/90 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl ${menuClassName}`}
+          className={`absolute left-0 right-0 z-[120] mt-1.5 overflow-hidden rounded-lg border border-slate-800 bg-[#020617] shadow-2xl shadow-black/70 ${menuClassName}`}
           style={{
             animation: "dropdown-enter 0.15s ease-out",
           }}
@@ -387,32 +395,28 @@ function Dropdown({
                 const isSelected = option.value === value;
 
                 return (
-                  <li
-                    key={option.value}
-                    id={`${idBase}-option-${index}`}
-                    role="option"
-                    aria-selected={isSelected}
-                    data-index={index}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => selectOption(index)}
-                    className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-semibold transition-colors duration-150 ${
-                      isActive
-                        ? "bg-slate-800 text-cyan-300"
-                        : isSelected
-                          ? "bg-slate-900 text-cyan-300"
-                          : "text-slate-300 hover:bg-slate-900 hover:text-slate-100"
-                    }`}
-                  >
-                    <span className="truncate">
-                      {option.label}
-                    </span>
-
-                    {isSelected && (
-                      <Check
-                        size={12}
-                        className="shrink-0 text-cyan-400"
-                      />
-                    )}
+                  <li key={option.value} role="presentation" data-index={index}>
+                    <button
+                      id={`${idBase}-option-${index}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        selectOption(index);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 bg-[#020617] px-3 py-2 text-left text-xs font-semibold transition-colors duration-150 ${
+                        isActive
+                          ? "bg-slate-800 text-cyan-300"
+                          : isSelected
+                            ? "text-cyan-300"
+                            : "text-slate-300 hover:bg-slate-900 hover:text-slate-100"
+                      }`}
+                    >
+                      <span className="truncate">{option.label}</span>
+                      {isSelected && <Check size={12} className="shrink-0 text-cyan-400" />}
+                    </button>
                   </li>
                 );
               })}

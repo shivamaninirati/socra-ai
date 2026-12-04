@@ -8,8 +8,7 @@ OTPs are never stored in plaintext — only secure hashes are persisted.
 import hashlib
 import hmac
 import secrets
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 # Route through the SOCRA logger tree (console + rotating file handlers) so
 # OTP lifecycle messages are actually visible; the bare root logger has no
@@ -42,124 +41,62 @@ def verify_otp_hash(otp: str, otp_hash: str) -> bool:
 
 
 class OTPService:
-    """Manages OTP lifecycle: generation, verification, and cleanup."""
-
-    def __init__(self):
-        # In-memory store for dev mode (when SQLite OTP table is not used)
-        # In production, use the database-backed store
-        self._otp_store = {}
-        self._lock = __import__("threading").Lock()
+    """Manages OTP lifecycle using durable, hashed SQLite records."""
 
     def create_otp(self, user_id: str, purpose: str) -> str:
         """Create a new OTP for a user and purpose. Returns the plaintext OTP."""
         otp = generate_otp()
         otp_hash_val = hash_otp(otp)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires_at = now + timedelta(minutes=OTP_EXPIRY_MINUTES)
 
-        with self._lock:
-            # Invalidate any existing OTPs for this user+purpose
-            key_prefix = f"{user_id}:{purpose}"
-            keys_to_remove = [k for k in self._otp_store if k.startswith(key_prefix)]
-            for k in keys_to_remove:
-                del self._otp_store[k]
+        from app.storage.sqlite_storage import sqlite_storage
 
-            # Store new OTP
-            self._otp_store[key_prefix] = {
-                "otp_hash": otp_hash_val,
-                "purpose": purpose,
-                "user_id": user_id,
-                "expires_at": expires_at,
-                "attempts": 0,
-                "used": False,
-                "created_at": now,
-                "last_sent_at": now,
-            }
+        sqlite_storage.create_auth_otp(
+            str(user_id),
+            purpose,
+            otp_hash_val,
+            expires_at.isoformat(),
+            now.isoformat(),
+        )
 
-        logger.info("[OTPService] OTP created for user=%s purpose=%s", user_id, purpose)
+        logger.info("[OTPService] OTP created purpose=%s", purpose)
         return otp
 
     def verify_otp(self, user_id: str, purpose: str, otp: str) -> dict:
         """Verify an OTP. Returns {success, error?, message?}."""
-        key = f"{user_id}:{purpose}"
+        from app.storage.sqlite_storage import sqlite_storage
 
-        with self._lock:
-            stored = self._otp_store.get(key)
-
-            if not stored:
-                return {"success": False, "error": "No verification code found. Please request a new one."}
-
-            # Check if OTP was already used
-            if stored["used"]:
-                return {"success": False, "error": "This code has already been used. Please request a new one."}
-
-            # Check expiration
-            now = datetime.now(timezone.utc)
-            if now > stored["expires_at"]:
-                del self._otp_store[key]
-                return {"success": False, "error": "Verification code expired. Request a new code."}
-
-            # Check attempt limit
-            stored["attempts"] += 1
-            if stored["attempts"] > OTP_MAX_ATTEMPTS:
-                del self._otp_store[key]
-                return {"success": False, "error": "Too many attempts. Please request a new code."}
-
-            # Verify OTP
-            if not verify_otp_hash(otp, stored["otp_hash"]):
-                remaining = OTP_MAX_ATTEMPTS - stored["attempts"]
-                return {"success": False, "error": f"Invalid code. {remaining} attempts remaining."}
-
-            # Mark as used
-            stored["used"] = True
-
-        logger.info("[OTPService] OTP verified for user=%s purpose=%s", user_id, purpose)
-        return {"success": True, "message": "Code verified successfully."}
+        result = sqlite_storage.verify_auth_otp(
+            str(user_id), purpose, hash_otp(otp), OTP_MAX_ATTEMPTS
+        )
+        if result.get("success"):
+            logger.info("[OTPService] OTP verified purpose=%s", purpose)
+        return result
 
     def can_resend(self, user_id: str, purpose: str) -> bool:
         """Check if OTP can be resent (resend cooldown)."""
-        key = f"{user_id}:{purpose}"
-        with self._lock:
-            stored = self._otp_store.get(key)
-            if not stored:
-                return True
-            now = datetime.now(timezone.utc)
-            elapsed = (now - stored["last_sent_at"]).total_seconds()
-            return elapsed >= OTP_RESEND_COOLDOWN_SECONDS
+        return self.get_remaining_cooldown(user_id, purpose) == 0
 
     def get_remaining_cooldown(self, user_id: str, purpose: str) -> int:
         """Get remaining seconds before resend is allowed."""
-        key = f"{user_id}:{purpose}"
-        with self._lock:
-            stored = self._otp_store.get(key)
-            if not stored:
-                return 0
-            now = datetime.now(timezone.utc)
-            elapsed = (now - stored["last_sent_at"]).total_seconds()
-            remaining = OTP_RESEND_COOLDOWN_SECONDS - elapsed
-            return max(0, int(remaining))
+        from app.storage.sqlite_storage import sqlite_storage
 
-    def invalidate_all(self, user_id: str, purpose: str = None):
+        return sqlite_storage.auth_otp_cooldown_remaining(
+            str(user_id), purpose, OTP_RESEND_COOLDOWN_SECONDS
+        )
+
+    def invalidate_all(self, user_id: str, purpose: str | None = None):
         """Invalidate all OTPs for a user (optionally filtered by purpose)."""
-        with self._lock:
-            keys_to_remove = []
-            for k in self._otp_store:
-                if k.startswith(f"{user_id}:"):
-                    if purpose is None or f":{purpose}" in k:
-                        keys_to_remove.append(k)
-            for k in keys_to_remove:
-                del self._otp_store[k]
+        from app.storage.sqlite_storage import sqlite_storage
+
+        sqlite_storage.invalidate_auth_otps(str(user_id), purpose)
 
     def cleanup_expired(self):
-        """Remove expired OTPs from memory."""
-        now = datetime.now(timezone.utc)
-        with self._lock:
-            keys_to_remove = [
-                k for k, v in self._otp_store.items()
-                if now > v["expires_at"]
-            ]
-            for k in keys_to_remove:
-                del self._otp_store[k]
+        """Remove expired OTP records."""
+        from app.storage.sqlite_storage import sqlite_storage
+
+        sqlite_storage.cleanup_expired_auth_otps()
 
 
 otp_service = OTPService()

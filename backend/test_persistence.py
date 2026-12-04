@@ -16,9 +16,9 @@ Steps covered (as required by the task):
 
 Test rows use a unique host marker and are cleaned up afterwards.
 """
+
 import json
 import sqlite3
-import time
 import uuid
 
 from app.storage.sqlite_storage import sqlite_storage
@@ -79,7 +79,11 @@ def make_full_event(record_number):
             "severity": "High",
             "detection": "Suspicious PowerShell",
             "description": "Encoded PowerShell command detected.",
-            "mitre": {"id": "T1059.001", "technique": "PowerShell", "tactic": "Execution"},
+            "mitre": {
+                "id": "T1059.001",
+                "technique": "PowerShell",
+                "tactic": "Execution",
+            },
         },
         "ioc": {
             "ips": ["198.51.100.7"],
@@ -154,15 +158,31 @@ def main():
     # 3. "Restart": read back through a fresh connection
     # ------------------------------------------------------------
     row = fresh_read("2026-08-15T12:00:00", HOST_MARKER, full_record)
-    record("Retrieve event after restart (fresh connection)", row is not None,
-           f"rows found: {1 if row else 0}")
+    record(
+        "Retrieve event after restart (fresh connection)",
+        row is not None,
+        f"rows found: {1 if row else 0}",
+    )
 
     if not row:
         cleanup()
         return
 
-    (_event_time, _host, _eid, _sev, _mitre, _proc, user, parent, meta_json,
-     ioc_json, risk_score, fingerprint, raw_json) = row
+    (
+        _event_time,
+        _host,
+        _eid,
+        _sev,
+        _mitre,
+        _proc,
+        user,
+        parent,
+        meta_json,
+        ioc_json,
+        risk_score,
+        fingerprint,
+        raw_json,
+    ) = row
 
     payload = json.loads(raw_json)
 
@@ -173,20 +193,23 @@ def main():
     record("raw_json keeps metadata (fingerprint)", ok_raw_meta)
 
     ok_raw_ioc = (payload.get("ioc") or {}).get("ips") == ["198.51.100.7"]
-    record("raw_json keeps IOC data", ok_raw_ioc,
-           f"ioc: {payload.get('ioc')}")
+    record("raw_json keeps IOC data", ok_raw_ioc, f"ioc: {payload.get('ioc')}")
 
     ok_cols = (
         user == "soc.analyst"
         and parent == "explorer.exe"
-        and meta_json is not None and "task6-fp" in meta_json
-        and ioc_json is not None and "198.51.100.7" in ioc_json
+        and meta_json is not None
+        and "task6-fp" in meta_json
+        and ioc_json is not None
+        and "198.51.100.7" in ioc_json
         and risk_score == 80
         and fingerprint == f"task6-fp-{full_record}"
     )
-    record("Envelope columns populated (user, parent, metadata, IOC, risk, fingerprint)",
-           ok_cols,
-           f"user={user} parent={parent} risk={risk_score} fp={str(fingerprint)[:20]}...")
+    record(
+        "Envelope columns populated (user, parent, metadata, IOC, risk, fingerprint)",
+        ok_cols,
+        f"user={user} parent={parent} risk={risk_score} fp={str(fingerprint)[:20]}...",
+    )
 
     # ------------------------------------------------------------
     # 5. Deduplication still works
@@ -201,13 +224,19 @@ def main():
         count = cur.fetchone()[0]
     finally:
         conn.close()
-    record("Deduplication blocks duplicates (unique index)", count == 1, f"stored rows: {count}")
+    record(
+        "Deduplication blocks duplicates (unique index)",
+        count == 1,
+        f"stored rows: {count}",
+    )
 
     # ------------------------------------------------------------
     # 6. Legacy records remain readable + get backfilled
     # ------------------------------------------------------------
     lrow = fresh_read("2026-08-15T11:00:00", HOST_MARKER, legacy_record)
-    legacy_readable = lrow is not None and "event" in json.loads(lrow[12]) and "detection" in json.loads(lrow[12])
+    legacy_readable = (
+        lrow is not None and "event" in json.loads(lrow[12]) and "detection" in json.loads(lrow[12])
+    )
     record("Legacy {event, detection} record still readable", legacy_readable)
 
     if lrow:
@@ -219,17 +248,19 @@ def main():
         # The original {event, detection} content must remain byte-intact.
         meta = lpayload.get("metadata")
         ioc = lpayload.get("ioc")
-        record("Legacy record keeps original envelope intact",
-               "event" in lpayload
-               and "detection" in lpayload
-               and meta in (None, {})
-               and ioc in (None, {}))
-        record("Legacy record backfilled fingerprint",
-               lfp is not None and len(lfp) == 64,
-               f"fp={str(lfp)[:20]}...")
-        record("Legacy record backfilled risk score",
-               lrisk is not None,
-               f"risk={lrisk}")
+        record(
+            "Legacy record keeps original envelope intact",
+            "event" in lpayload
+            and "detection" in lpayload
+            and meta in (None, {})
+            and ioc in (None, {}),
+        )
+        record(
+            "Legacy record backfilled fingerprint",
+            lfp is not None and len(lfp) == 64,
+            f"fp={str(lfp)[:20]}...",
+        )
+        record("Legacy record backfilled risk score", lrisk is not None, f"risk={lrisk}")
 
     # ------------------------------------------------------------
     # Summary

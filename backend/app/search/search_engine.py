@@ -1,8 +1,7 @@
 import hashlib
 import json
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.search.query_parser import query_parser
 from app.storage.sqlite_storage import sqlite_storage
@@ -10,13 +9,7 @@ from app.storage.storage_manager import storage_manager
 
 
 class SearchEngine:
-
-    def search(
-        self,
-        query: str = "",
-        source: str = "live",
-        limit: int = 100000
-    ):
+    def search(self, query: str = "", source: str = "live", limit: int = 100000):
         """Search matching records without loading the full dataset into memory.
 
         - history: the SEQL AST is translated to a SQLite WHERE clause and only
@@ -88,7 +81,7 @@ class SearchEngine:
             params = params + extra_params
         return sqlite_storage.search_events(where, params, limit=1)["total"]
 
-    def _field_filters_sql(self, filters: Dict[str, Any]) -> Tuple[str, List[str]]:
+    def _field_filters_sql(self, filters: dict[str, Any]) -> tuple[str, list[str]]:
         """Translate HTTP-style field filters into a SQLite WHERE fragment.
 
         Exact-match semantics (same as the in-memory filter pass): host, event
@@ -96,8 +89,8 @@ class SearchEngine:
         NULL rows (the implicit default); the time window is event_time >=
         cutoff.
         """
-        clauses: List[str] = []
-        params: List[str] = []
+        clauses: list[str] = []
+        params: list[str] = []
 
         def eq(col, value):
             clauses.append(f"{col} = ?")
@@ -117,7 +110,9 @@ class SearchEngine:
         mitre = filters.get("mitre")
         if mitre and mitre != "All":
             if str(mitre).lower() == "unmapped":
-                clauses.append("(mitre IS NULL OR mitre IN ('N/A', 'Unknown', 'Unmapped', 'None', 'null'))")
+                clauses.append(
+                    "(mitre IS NULL OR mitre IN ('N/A', 'Unknown', 'Unmapped', 'None', 'null'))"
+                )
             else:
                 eq("mitre", mitre)
         event_id = filters.get("event_id")
@@ -149,9 +144,7 @@ class SearchEngine:
     # SQL-pushdown path (history)
     # --------------------------------------------------
 
-    def _history_where(
-        self, ast: Dict[str, Any], time_range: Optional[str]
-    ) -> Tuple[str, List[str]]:
+    def _history_where(self, ast: dict[str, Any], time_range: str | None) -> tuple[str, list[str]]:
         where, params = self._ast_to_sql(ast)
         if time_range:
             cutoff = query_parser.parse_time(time_range)
@@ -161,13 +154,13 @@ class SearchEngine:
         return where, params
 
     def _search_history_sql(
-        self, ast: Dict[str, Any], time_range: Optional[str], limit: int
-    ) -> List[Dict[str, Any]]:
+        self, ast: dict[str, Any], time_range: str | None, limit: int
+    ) -> list[dict[str, Any]]:
         where, params = self._history_where(ast, time_range)
         result = sqlite_storage.search_events(where, params, limit=limit)
         return result["results"]
 
-    def _ast_to_sql(self, node: Any) -> Tuple[str, List[str]]:
+    def _ast_to_sql(self, node: Any) -> tuple[str, list[str]]:
         """Translate a SEQL AST node into a SQLite WHERE fragment + params.
 
         No-op conditions (unknown fields, status:new, earliest/latest) translate
@@ -193,14 +186,14 @@ class SearchEngine:
             return sql, params
         return "1=1", []
 
-    def _condition_to_sql(self, condition: Dict[str, Any]) -> Tuple[Optional[str], List[str]]:
+    def _condition_to_sql(self, condition: dict[str, Any]) -> tuple[str | None, list[str]]:
         field = condition.get("field", "")
         value = str(condition.get("value", ""))
 
         # Time fields are applied at the query level; unknown fields are no-ops
         # in the in-memory evaluator, so keep them no-ops here too.
         if field in ("earliest", "latest"):
-            return None, None
+            return None, []
 
         # Real persisted alert status (Task 17). NULL rows are the implicit
         # "New" default, so status:new matches both NULL and 'New' — mirroring
@@ -216,30 +209,39 @@ class SearchEngine:
         # % and _ are escaped so they stay literal, like the in-memory scan.
         if field in ("_keyword", "ioc"):
             like = self._escape_like(value)
-            return f"raw_json LIKE '%' || ? || '%' ESCAPE '\\'", [like]
+            return "raw_json LIKE '%' || ? || '%' ESCAPE '\\'", [like]
 
         # Exact-match columns: equality with COLLATE NOCASE so the dedicated
         # NOCASE indexes are used (millisecond lookups instead of full scans).
         eq_columns = {
-            "host": "host", "computer": "host",
-            "eventid": "event_id", "event_id": "event_id",
-            "severity": "severity", "mitre": "mitre",
-            "pid": "process_id", "process_id": "process_id",
-            "provider": "provider", "channel": "channel",
-            "source": "source", "index": "source",
+            "host": "host",
+            "computer": "host",
+            "eventid": "event_id",
+            "event_id": "event_id",
+            "severity": "severity",
+            "mitre": "mitre",
+            "pid": "process_id",
+            "process_id": "process_id",
+            "provider": "provider",
+            "channel": "channel",
+            "source": "source",
+            "index": "source",
         }
         if field in eq_columns:
             # 'mitre:Unmapped' matches every row whose stored MITRE value is an
             # unmapped marker (old rows store 'N/A', new rows 'Unmapped').
             if field in ("mitre",) and value.lower() == "unmapped":
-                return "(mitre IS NULL OR mitre IN ('N/A', 'Unknown', 'Unmapped', 'None', 'null'))", []
+                return (
+                    "(mitre IS NULL OR mitre IN ('N/A', 'Unknown', 'Unmapped', 'None', 'null'))",
+                    [],
+                )
             col = eq_columns[field]
             return f"{col} = ? COLLATE NOCASE", [value]
 
         # Contains match over the indexed process_name column.
         if field == "process":
             like = self._escape_like(value)
-            return f"process_name LIKE '%' || ? || '%' ESCAPE '\\'", [like]
+            return "process_name LIKE '%' || ? || '%' ESCAPE '\\'", [like]
 
         if field == "user":
             like = self._escape_like(value)
@@ -251,45 +253,41 @@ class SearchEngine:
         if field == "domain":
             return "json_extract(raw_json, '$.event.domain') = ? COLLATE NOCASE", [value]
 
-        return None, None
+        return None, []
 
     @staticmethod
     def _escape_like(value: str) -> str:
         """Escape LIKE wildcards so search terms match literally."""
-        return (
-            value.replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-        )
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     # --------------------------------------------------
     # In-memory path (bounded live store)
     # --------------------------------------------------
 
     def _search_live_memory(
-        self, ast: Dict[str, Any], time_range: Optional[str], limit: int
-    ) -> List[Dict[str, Any]]:
+        self, ast: dict[str, Any], time_range: str | None, limit: int
+    ) -> list[dict[str, Any]]:
         events = storage_manager.get_live_events()
-        results = [
-            item for item in events
-            if self._evaluate_ast(ast, item, {})
-        ]
+        results = [item for item in events if self._evaluate_ast(ast, item, {})]
         if time_range:
             cutoff = query_parser.parse_time(time_range)
             if cutoff:
                 results = [
-                    r for r in results
-                    if self._event_time_to_datetime(
-                        r.get("event", {}).get("time", "")
-                    ) and self._event_time_to_datetime(
-                        r.get("event", {}).get("time", "")
-                    ) >= cutoff
+                    r
+                    for r in results
+                    if (
+                        event_time := self._event_time_to_datetime(
+                            r.get("event", {}).get("time", "")
+                        )
+                    )
+                    is not None
+                    and event_time >= cutoff
                 ]
         return results[:limit]
 
     def _merge_all(
-        self, history: List[Dict[str, Any]], live: List[Dict[str, Any]], limit: int
-    ) -> List[Dict[str, Any]]:
+        self, history: list[dict[str, Any]], live: list[dict[str, Any]], limit: int
+    ) -> list[dict[str, Any]]:
         seen = set()
         merged = []
         for item in history + live:
@@ -304,7 +302,7 @@ class SearchEngine:
         )
         return merged[:limit]
 
-    def _dedup_key(self, event: Dict[str, Any]):
+    def _dedup_key(self, event: dict[str, Any]):
         """Stable dedup key shared with the /logs/windows pipeline."""
         fp = event.get("metadata", {}).get("fingerprint")
         if fp:
@@ -312,28 +310,32 @@ class SearchEngine:
         ev = event.get("event", {}) or {}
         record = ev.get("record_number")
         if record not in (None, ""):
-            return ("rec", str(ev.get("host", "")), str(ev.get("channel", "")), str(record), str(ev.get("time", "")))
+            return (
+                "rec",
+                str(ev.get("host", "")),
+                str(ev.get("channel", "")),
+                str(record),
+                str(ev.get("time", "")),
+            )
         try:
             payload = json.dumps(ev, default=str, sort_keys=True)
             return ("hash", hashlib.sha256(payload.encode()).hexdigest())
         except Exception:
             return ("idx", id(event))
 
-    def _evaluate_ast(self, node: Any, item: Dict, tokens: Dict) -> bool:
+    def _evaluate_ast(self, node: Any, item: dict, tokens: dict) -> bool:
         if not isinstance(node, dict):
             return True
         node_type = node.get("type")
         if node_type == "all":
             return True
         if node_type == "and":
-            return (
-                self._evaluate_ast(node.get("left", {}), item, tokens) and
-                self._evaluate_ast(node.get("right", {}), item, tokens)
+            return self._evaluate_ast(node.get("left", {}), item, tokens) and self._evaluate_ast(
+                node.get("right", {}), item, tokens
             )
         if node_type == "or":
-            return (
-                self._evaluate_ast(node.get("left", {}), item, tokens) or
-                self._evaluate_ast(node.get("right", {}), item, tokens)
+            return self._evaluate_ast(node.get("left", {}), item, tokens) or self._evaluate_ast(
+                node.get("right", {}), item, tokens
             )
         if node_type == "not":
             return not self._evaluate_ast(node.get("node", {}), item, tokens)
@@ -341,7 +343,7 @@ class SearchEngine:
             return self._match_condition(node, item)
         return True
 
-    def _match_condition(self, condition: Dict, item: Dict) -> bool:
+    def _match_condition(self, condition: dict, item: dict) -> bool:
         field = condition.get("field", "")
         value = condition.get("value", "")
         operator = condition.get("operator", "eq")
@@ -356,13 +358,18 @@ class SearchEngine:
             return self._status_match(value, item)
 
         field_map = {
-            "host": ("event", "host"), "computer": ("event", "host"),
+            "host": ("event", "host"),
+            "computer": ("event", "host"),
             "user": ("event", "user"),
-            "eventid": ("event", "event_id"), "event_id": ("event", "event_id"),
+            "eventid": ("event", "event_id"),
+            "event_id": ("event", "event_id"),
             "process": ("event", "process_name"),
-            "pid": ("event", "process_id"), "process_id": ("event", "process_id"),
-            "provider": ("event", "provider"), "channel": ("event", "channel"),
-            "source": ("event", "source"), "index": ("event", "source"),
+            "pid": ("event", "process_id"),
+            "process_id": ("event", "process_id"),
+            "provider": ("event", "provider"),
+            "channel": ("event", "channel"),
+            "source": ("event", "source"),
+            "index": ("event", "source"),
             "severity": ("detection", "severity"),
             "mitre": ("detection", "mitre"),
             "domain": ("event", "domain"),
@@ -404,7 +411,7 @@ class SearchEngine:
             return expected in actual
         return True
 
-    def _keyword_match(self, keyword: str, item: Dict) -> bool:
+    def _keyword_match(self, keyword: str, item: dict) -> bool:
         keyword_lower = keyword.lower()
         event = item.get("event", {})
         for key, value in event.items():
@@ -432,7 +439,7 @@ class SearchEngine:
                 pass
         return False
 
-    def _ioc_match(self, ioc: str, item: Dict) -> bool:
+    def _ioc_match(self, ioc: str, item: dict) -> bool:
         ioc_lower = ioc.lower()
         event = item.get("event", {})
         for key, value in event.items():
@@ -450,7 +457,7 @@ class SearchEngine:
                 pass
         return False
 
-    def _status_match(self, status: str, item: Dict) -> bool:
+    def _status_match(self, status: str, item: dict) -> bool:
         status_lower = status.lower()
         event = item.get("event", {})
         detection = item.get("detection", {})
@@ -464,11 +471,9 @@ class SearchEngine:
             return True
         return False
 
-    def _event_time_to_datetime(self, time_str: str) -> datetime:
+    def _event_time_to_datetime(self, time_str: str) -> datetime | None:
         try:
-            return datetime.fromisoformat(
-                time_str.replace("Z", "").split(".")[0]
-            )
+            return datetime.fromisoformat(time_str.replace("Z", "").split(".")[0])
         except Exception:
             return None
 

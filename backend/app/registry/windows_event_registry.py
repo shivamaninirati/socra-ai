@@ -17,7 +17,14 @@ import re
 # Canonical severity taxonomy (highest -> lowest).
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Informational", "Unknown"]
 
-SEVERITY_RANK = {"Critical": 5, "High": 4, "Medium": 3, "Low": 2, "Informational": 1, "Unknown": 0}
+SEVERITY_RANK = {
+    "Critical": 5,
+    "High": 4,
+    "Medium": 3,
+    "Low": 2,
+    "Informational": 1,
+    "Unknown": 0,
+}
 
 # ============================================================================
 # DISPLAY SENTINELS (normalized enrichment)
@@ -46,11 +53,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1059",
             "tactic": "Execution",
-            "technique": "Command and Scripting Interpreter"
+            "technique": "Command and Scripting Interpreter",
         },
         "name": "Sysmon Process Creation",
         "recommendation": "Inspect parent process and command line.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "10": {
         "cat": "General Audit",
@@ -59,24 +66,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1003",
             "tactic": "Credential Access",
-            "technique": "OS Credential Dumping"
+            "technique": "OS Credential Dumping",
         },
         "name": "Process Access",
         "recommendation": "Review for LSASS access.",
-        "severity": "High"
+        "severity": "High",
     },
     "106": {
         "cat": "Task Scheduler",
         "description": "Task Scheduler Operation: Registered Task Vector Mapping.",
         "detection": "Task Scheduler Operation: Registered Task Vector Mapping",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Task Scheduler Operation: Registered Task Vector Mapping",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "11": {
         "cat": "General Audit",
@@ -85,11 +88,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1105",
             "tactic": "Command and Control",
-            "technique": "Ingress Tool Transfer"
+            "technique": "Ingress Tool Transfer",
         },
         "name": "File Created",
         "recommendation": "Inspect suspicious file paths.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "1102": {
         "cat": "Defense Evasion",
@@ -98,24 +101,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1070.001",
             "tactic": "Defense Evasion",
-            "technique": "Clear Windows Event Logs"
+            "technique": "Clear Windows Event Logs",
         },
         "name": "The Security Audit Log Was Cleared",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "1116": {
         "cat": "Antivirus",
         "description": "Windows Defender detected malware.",
         "detection": "Windows Defender Malware Detected",
-        "mitre": {
-            "id": "T1204",
-            "tactic": "Execution",
-            "technique": "User Execution"
-        },
+        "mitre": {"id": "T1204", "tactic": "Execution", "technique": "User Execution"},
         "name": "Windows Defender: Malicious Engine Detection Alert",
         "recommendation": "Immediately isolate endpoint and investigate.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "1117": {
         "cat": "Antivirus",
@@ -124,24 +123,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562",
             "tactic": "Defense Evasion",
-            "technique": "Defense Evasion"
+            "technique": "Defense Evasion",
         },
         "name": "Windows Defender: Remediated Threat Actions Succeeded",
         "recommendation": "Confirm malware removal.",
-        "severity": "High"
+        "severity": "High",
     },
     "1118": {
         "cat": "Antivirus",
         "description": "Windows Defender: Remediation Malfunction Action Required.",
         "detection": "Windows Defender: Remediation Malfunction Action Required",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Windows Defender: Remediation Malfunction Action Required",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "1149": {
         "cat": "RDP Terminal",
@@ -150,11 +145,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1021.001",
             "tactic": "Lateral Movement",
-            "technique": "Remote Desktop Protocol"
+            "technique": "Remote Desktop Protocol",
         },
         "name": "RDP Network Pre-Authentication Succeeded",
         "recommendation": "Verify expected administrator activity.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "129": {
         "cat": "Task Scheduler",
@@ -163,11 +158,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1053.005",
             "tactic": "Persistence",
-            "technique": "Scheduled Task/Job: Scheduled Task"
+            "technique": "Scheduled Task/Job: Scheduled Task",
         },
         "name": "Task Scheduler Operation: Task Process Spawn Managed",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "13": {
         "cat": "General Audit",
@@ -176,50 +171,38 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1112",
             "tactic": "Defense Evasion",
-            "technique": "Modify Registry"
+            "technique": "Modify Registry",
         },
         "name": "Registry Value Modified",
         "recommendation": "Review persistence locations.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "141": {
         "cat": "Task Scheduler",
         "description": "Task Scheduler Operation: Task Action Executed Clean.",
         "detection": "Task Scheduler Operation: Task Action Executed Clean",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Task Scheduler Operation: Task Action Executed Clean",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "21": {
         "cat": "RDP Terminal",
         "description": "Terminal Services: Remote Session Ingestion Initialized.",
         "detection": "Terminal Services: Remote Session Ingestion Initialized",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Terminal Services: Remote Session Ingestion Initialized",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "24": {
         "cat": "RDP Terminal",
         "description": "Terminal Services: Remote Session Terminated Disconnect.",
         "detection": "Terminal Services: Remote Session Terminated Disconnect",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Terminal Services: Remote Session Terminated Disconnect",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "3": {
         "cat": "General Audit",
@@ -228,11 +211,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1071",
             "tactic": "Command and Control",
-            "technique": "Application Layer Protocol"
+            "technique": "Application Layer Protocol",
         },
         "name": "Sysmon Network Connection",
         "recommendation": "Investigate suspicious remote IPs.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "400": {
         "cat": "PowerShell",
@@ -241,11 +224,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1059.001",
             "tactic": "Execution",
-            "technique": "Command and Scripting Interpreter: PowerShell"
+            "technique": "Command and Scripting Interpreter: PowerShell",
         },
         "name": "PowerShell Engine Console Lifecycle Started",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4611": {
         "cat": "System Audit",
@@ -254,11 +237,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1068",
             "tactic": "Privilege Escalation",
-            "technique": "Exploitation for Privilege Escalation"
+            "technique": "Exploitation for Privilege Escalation",
         },
         "name": "A Trusted Logon Process Registered with LSA",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4616": {
         "cat": "Defense Evasion",
@@ -267,24 +250,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1070.006",
             "tactic": "Defense Evasion",
-            "technique": "Indicator Removal: Timestomp"
+            "technique": "Indicator Removal: Timestomp",
         },
         "name": "The System Time Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4622": {
         "cat": "System Integrity",
         "description": "A Security Package Has Been Loaded by the LSA.",
         "detection": "A Security Package Has Been Loaded by the LSA",
-        "mitre": {
-            "id": "T1547.005",
-            "tactic": "Unknown",
-            "technique": "T1547.005"
-        },
+        "mitre": {"id": "T1547.005", "tactic": "Unknown", "technique": "T1547.005"},
         "name": "A Security Package Has Been Loaded by the LSA",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "4624": {
         "cat": "Authentication",
@@ -293,11 +272,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1078",
             "tactic": "Defense Evasion",
-            "technique": "Valid Accounts"
+            "technique": "Valid Accounts",
         },
         "name": "Successful Account Logon",
         "recommendation": "Verify login source, account and logon type.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4625": {
         "cat": "Authentication",
@@ -306,37 +285,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1110",
             "tactic": "Credential Access",
-            "technique": "Brute Force"
+            "technique": "Brute Force",
         },
         "name": "Failed Account Logon",
         "recommendation": "Investigate repeated failures and possible password spraying.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4634": {
         "cat": "Authentication",
         "description": "User logged off.",
         "detection": "User Logoff",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "N/A",
-            "technique": "User Session Ended"
-        },
+        "mitre": {"id": "N/A", "tactic": "N/A", "technique": "User Session Ended"},
         "name": "Account Logoff",
         "recommendation": "Normal Windows activity.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "4647": {
         "cat": "Authentication",
         "description": "User initiated logoff.",
         "detection": "User Initiated Logoff",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "N/A",
-            "technique": "Interactive Logoff"
-        },
+        "mitre": {"id": "N/A", "tactic": "N/A", "technique": "Interactive Logoff"},
         "name": "User-Initiated Logoff Sequence",
         "recommendation": "Validate session if investigation is active.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "4648": {
         "cat": "Credential Access",
@@ -345,11 +316,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1078",
             "tactic": "Defense Evasion",
-            "technique": "Valid Accounts"
+            "technique": "Valid Accounts",
         },
         "name": "Logon Using Explicit Credentials",
         "recommendation": "Review source process and account usage.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4656": {
         "cat": "Object Access",
@@ -358,11 +329,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1003.001",
             "tactic": "Credential Access",
-            "technique": "OS Credential Dumping: LSASS Memory"
+            "technique": "OS Credential Dumping: LSASS Memory",
         },
         "name": "A Handle to an Object Was Requested (LSASS Injection)",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4657": {
         "cat": "Registry Changes",
@@ -371,37 +342,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1112",
             "tactic": "Defense Evasion",
-            "technique": "Modify Registry"
+            "technique": "Modify Registry",
         },
         "name": "A Registry Value Was Modified",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4660": {
         "cat": "Object Access",
         "description": "An Object Was Deleted.",
         "detection": "An Object Was Deleted",
-        "mitre": {
-            "id": "T1070",
-            "tactic": "Unknown",
-            "technique": "T1070"
-        },
+        "mitre": {"id": "T1070", "tactic": "Unknown", "technique": "T1070"},
         "name": "An Object Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4663": {
         "cat": "Object Access",
         "description": "Attempt Made to Access File System Object.",
         "detection": "Attempt Made to Access File System Object",
-        "mitre": {
-            "id": "T1222.002",
-            "tactic": "Unknown",
-            "technique": "T1222.002"
-        },
+        "mitre": {"id": "T1222.002", "tactic": "Unknown", "technique": "T1222.002"},
         "name": "Attempt Made to Access File System Object",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4672": {
         "cat": "Privilege Escalation",
@@ -410,11 +373,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1068",
             "tactic": "Privilege Escalation",
-            "technique": "Privilege Escalation"
+            "technique": "Privilege Escalation",
         },
         "name": "Special Privileges Assigned to New Logon Token",
         "recommendation": "Verify administrative account usage.",
-        "severity": "High"
+        "severity": "High",
     },
     "4688": {
         "cat": "Process Activity",
@@ -423,24 +386,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1059",
             "tactic": "Execution",
-            "technique": "Command and Scripting Interpreter"
+            "technique": "Command and Scripting Interpreter",
         },
         "name": "New Process Created",
         "recommendation": "Inspect command line and parent process.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4689": {
         "cat": "Process Activity",
         "description": "A process terminated.",
         "detection": "Process Exit",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "N/A",
-            "technique": "Process Termination"
-        },
+        "mitre": {"id": "N/A", "tactic": "N/A", "technique": "Process Termination"},
         "name": "Process Exited/Terminated",
         "recommendation": "Normal operating system activity.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "4697": {
         "cat": "Persistence",
@@ -449,11 +408,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1543.003",
             "tactic": "Persistence",
-            "technique": "Create or Modify System Process"
+            "technique": "Create or Modify System Process",
         },
         "name": "New Windows System Service Installed",
         "recommendation": "Verify service path, signer and executable.",
-        "severity": "High"
+        "severity": "High",
     },
     "4698": {
         "cat": "Persistence",
@@ -462,63 +421,47 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1053.005",
             "tactic": "Persistence",
-            "technique": "Scheduled Task"
+            "technique": "Scheduled Task",
         },
         "name": "A Scheduled Task Was Created",
         "recommendation": "Review creator, task action and trigger.",
-        "severity": "High"
+        "severity": "High",
     },
     "4699": {
         "cat": "Persistence",
         "description": "A Scheduled Task Was Deleted.",
         "detection": "A Scheduled Task Was Deleted",
-        "mitre": {
-            "id": "T1070",
-            "tactic": "Unknown",
-            "technique": "T1070"
-        },
+        "mitre": {"id": "T1070", "tactic": "Unknown", "technique": "T1070"},
         "name": "A Scheduled Task Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4700": {
         "cat": "Persistence",
         "description": "A Scheduled Task Was Enabled.",
         "detection": "A Scheduled Task Was Enabled",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Scheduled Task Was Enabled",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4701": {
         "cat": "Persistence",
         "description": "A Scheduled Task Was Disabled.",
         "detection": "A Scheduled Task Was Disabled",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Scheduled Task Was Disabled",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4713": {
         "cat": "Policy Changes",
         "description": "Kerberos Policy Changed.",
         "detection": "Kerberos Policy Changed",
-        "mitre": {
-            "id": "T1556",
-            "tactic": "Unknown",
-            "technique": "T1556"
-        },
+        "mitre": {"id": "T1556", "tactic": "Unknown", "technique": "T1556"},
         "name": "Kerberos Policy Changed",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4719": {
         "cat": "Defense Evasion",
@@ -527,11 +470,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562",
             "tactic": "Defense Evasion",
-            "technique": "Impair Defenses"
+            "technique": "Impair Defenses",
         },
         "name": "System Audit Policy Was Altered",
         "recommendation": "Investigate possible log tampering.",
-        "severity": "High"
+        "severity": "High",
     },
     "4720": {
         "cat": "Account Management",
@@ -540,11 +483,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1136",
             "tactic": "Persistence",
-            "technique": "Create Account"
+            "technique": "Create Account",
         },
         "name": "A Local User Account Was Created",
         "recommendation": "Verify creator, privileges and business justification.",
-        "severity": "High"
+        "severity": "High",
     },
     "4722": {
         "cat": "Account Management",
@@ -553,11 +496,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1078",
             "tactic": "Defense Evasion",
-            "technique": "Valid Accounts"
+            "technique": "Valid Accounts",
         },
         "name": "A User Account Was Enabled",
         "recommendation": "Confirm account reactivation.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4723": {
         "cat": "Account Management",
@@ -566,11 +509,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "An Attempt Was Made to Change an Account Password",
         "recommendation": "Validate user activity.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4724": {
         "cat": "Account Management",
@@ -579,24 +522,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "An Attempt Was Made to Reset an Account Password",
         "recommendation": "Verify administrator activity.",
-        "severity": "High"
+        "severity": "High",
     },
     "4725": {
         "cat": "Account Management",
         "description": "User account disabled.",
         "detection": "User Account Disabled",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "N/A",
-            "technique": "Account Disabled"
-        },
+        "mitre": {"id": "N/A", "tactic": "N/A", "technique": "Account Disabled"},
         "name": "A User Account Was Disabled",
         "recommendation": "Expected administrative activity.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4726": {
         "cat": "Account Management",
@@ -605,24 +544,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1531",
             "tactic": "Impact",
-            "technique": "Account Access Removal"
+            "technique": "Account Access Removal",
         },
         "name": "A User Account Was Deleted",
         "recommendation": "Verify deletion request.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4727": {
         "cat": "Account Management",
         "description": "A Security-Enabled Global Group Was Created.",
         "detection": "A Security-Enabled Global Group Was Created",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Global Group Was Created",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4728": {
         "cat": "Account Management",
@@ -631,11 +566,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "Member Added to Security-Enabled Global Group",
         "recommendation": "Review group membership.",
-        "severity": "High"
+        "severity": "High",
     },
     "4729": {
         "cat": "General Audit",
@@ -644,37 +579,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "N/A",
             "tactic": "N/A",
-            "technique": "Group Membership Changed"
+            "technique": "Group Membership Changed",
         },
         "name": "User Removed From Security Group",
         "recommendation": "Confirm administrative request.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4730": {
         "cat": "Account Management",
         "description": "A Security-Enabled Global Group Was Deleted.",
         "detection": "A Security-Enabled Global Group Was Deleted",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Global Group Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4731": {
         "cat": "Account Management",
         "description": "A Security-Enabled Local Group Was Created.",
         "detection": "A Security-Enabled Local Group Was Created",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Local Group Was Created",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4732": {
         "cat": "Account Management",
@@ -683,11 +610,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "Member Added to Security-Enabled Local Group",
         "recommendation": "Review privilege escalation.",
-        "severity": "High"
+        "severity": "High",
     },
     "4733": {
         "cat": "Account Management",
@@ -696,24 +623,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "N/A",
             "tactic": "N/A",
-            "technique": "Group Membership Removed"
+            "technique": "Group Membership Removed",
         },
         "name": "A Member Was Removed From a Local Group",
         "recommendation": "Expected administrative activity.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4734": {
         "cat": "Account Management",
         "description": "A Security-Enabled Local Group Was Deleted.",
         "detection": "A Security-Enabled Local Group Was Deleted",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Local Group Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4735": {
         "cat": "General Audit",
@@ -722,24 +645,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "Security Group Changed",
         "recommendation": "Review changes.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4737": {
         "cat": "Account Management",
         "description": "A Security-Enabled Global Group Was Changed.",
         "detection": "A Security-Enabled Global Group Was Changed",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Global Group Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4738": {
         "cat": "Account Management",
@@ -748,11 +667,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "A User Account Detail Was Changed",
         "recommendation": "Review modifications.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4740": {
         "cat": "General Audit",
@@ -761,37 +680,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1110",
             "tactic": "Credential Access",
-            "technique": "Brute Force"
+            "technique": "Brute Force",
         },
         "name": "Account Locked Out",
         "recommendation": "Investigate repeated failed logins.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4754": {
         "cat": "Account Management",
         "description": "A Security-Enabled Universal Group Was Created.",
         "detection": "A Security-Enabled Universal Group Was Created",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Universal Group Was Created",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4755": {
         "cat": "Account Management",
         "description": "A Security-Enabled Universal Group Was Changed.",
         "detection": "A Security-Enabled Universal Group Was Changed",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Universal Group Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4756": {
         "cat": "Account Management",
@@ -800,37 +711,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "Member Added to Security-Enabled Universal Group",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4757": {
         "cat": "Account Management",
         "description": "A Member Was Removed From a Universal Group.",
         "detection": "A Member Was Removed From a Universal Group",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Member Was Removed From a Universal Group",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4758": {
         "cat": "Account Management",
         "description": "A Security-Enabled Universal Group Was Deleted.",
         "detection": "A Security-Enabled Universal Group Was Deleted",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "A Security-Enabled Universal Group Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4768": {
         "cat": "Kerberos",
@@ -839,11 +742,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1558",
             "tactic": "Credential Access",
-            "technique": "Steal or Forge Kerberos Tickets"
+            "technique": "Steal or Forge Kerberos Tickets",
         },
         "name": "Kerberos Authentication Ticket (TGT) Requested",
         "recommendation": "Monitor for abnormal requests.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4769": {
         "cat": "Kerberos",
@@ -852,11 +755,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1558",
             "tactic": "Credential Access",
-            "technique": "Kerberos Service Ticket"
+            "technique": "Kerberos Service Ticket",
         },
         "name": "Kerberos Service Ticket (TGS) Requested",
         "recommendation": "Review unusual service usage.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4771": {
         "cat": "Kerberos",
@@ -865,11 +768,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1110",
             "tactic": "Credential Access",
-            "technique": "Brute Force"
+            "technique": "Brute Force",
         },
         "name": "Kerberos Pre-Authentication Failed",
         "recommendation": "Investigate authentication failures.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4776": {
         "cat": "Authentication",
@@ -878,11 +781,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1550",
             "tactic": "Defense Evasion",
-            "technique": "Use Alternate Authentication Material"
+            "technique": "Use Alternate Authentication Material",
         },
         "name": "Domain Controller Attempted to Validate Credentials",
         "recommendation": "Review authentication source.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4778": {
         "cat": "Remote Desktop",
@@ -891,24 +794,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1021.001",
             "tactic": "Lateral Movement",
-            "technique": "Remote Services: Remote Desktop Services"
+            "technique": "Remote Services: Remote Desktop Services",
         },
         "name": "An RDP Session Was Reconnected",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4779": {
         "cat": "Remote Desktop",
         "description": "An RDP Session Was Disconnected.",
         "detection": "An RDP Session Was Disconnected",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "An RDP Session Was Disconnected",
         "recommendation": "Review the event manually.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "4781": {
         "cat": "Account Management",
@@ -917,24 +816,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1098",
             "tactic": "Persistence",
-            "technique": "Account Manipulation"
+            "technique": "Account Manipulation",
         },
         "name": "The Name of an Account Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4794": {
         "cat": "Policy Changes",
         "description": "An Attempt to Set Directory Services Password Enforcement.",
         "detection": "An Attempt to Set Directory Services Password Enforcement",
-        "mitre": {
-            "id": "T1201",
-            "tactic": "Unknown",
-            "technique": "T1201"
-        },
+        "mitre": {"id": "T1201", "tactic": "Unknown", "technique": "T1201"},
         "name": "An Attempt to Set Directory Services Password Enforcement",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4798": {
         "cat": "Discovery",
@@ -943,11 +838,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1087",
             "tactic": "Discovery",
-            "technique": "Account Discovery"
+            "technique": "Account Discovery",
         },
         "name": "Local Group Membership Enumeration",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4817": {
         "cat": "Policy Changes",
@@ -956,50 +851,38 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.001",
             "tactic": "Defense Evasion",
-            "technique": "Disable or Modify Tools"
+            "technique": "Disable or Modify Tools",
         },
         "name": "Audit Policy on an Object Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4826": {
         "cat": "System Integrity",
         "description": "Data Protection Master Key Was Backed Up.",
         "detection": "Data Protection Master Key Was Backed Up",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Data Protection Master Key Was Backed Up",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "4904": {
         "cat": "System Integrity",
         "description": "An Security Event Source Attempted to Register.",
         "detection": "An Security Event Source Attempted to Register",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "An Security Event Source Attempted to Register",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4905": {
         "cat": "System Integrity",
         "description": "An Security Event Source Was Unregistered.",
         "detection": "An Security Event Source Was Unregistered",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "An Security Event Source Was Unregistered",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "4952": {
         "cat": "Firewall Activity",
@@ -1008,11 +891,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.004",
             "tactic": "Defense Evasion",
-            "technique": "Impair Defenses: Disable or Modify System Firewall"
+            "technique": "Impair Defenses: Disable or Modify System Firewall",
         },
         "name": "A Local Firewall Rule Extension Was Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "4964": {
         "cat": "Privilege Escalation",
@@ -1021,24 +904,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1078",
             "tactic": "Defense Evasion / Persistence",
-            "technique": "Valid Accounts"
+            "technique": "Valid Accounts",
         },
         "name": "Special Groups Mapped Over Dynamic Logon Token",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "500": {
         "cat": "PowerShell",
         "description": "PowerShell Pipeline Operational Modification.",
         "detection": "PowerShell Pipeline Operational Modification",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "PowerShell Pipeline Operational Modification",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "5001": {
         "cat": "Antivirus",
@@ -1047,11 +926,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.001",
             "tactic": "Defense Evasion",
-            "technique": "Disable or Modify Tools"
+            "technique": "Disable or Modify Tools",
         },
         "name": "Windows Defender: Real-Time Monitoring Disabled Bypass",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "5007": {
         "cat": "General Audit",
@@ -1060,24 +939,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.001",
             "tactic": "Defense Evasion",
-            "technique": "Disable or Modify Security Tools"
+            "technique": "Disable or Modify Security Tools",
         },
         "name": "Windows Defender Configuration Changed",
         "recommendation": "Verify configuration changes.",
-        "severity": "High"
+        "severity": "High",
     },
     "5024": {
         "cat": "Firewall Activity",
         "description": "The Windows Firewall Service Has Started Successfully.",
         "detection": "The Windows Firewall Service Has Started Successfully",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "The Windows Firewall Service Has Started Successfully",
         "recommendation": "Review the event manually.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "5025": {
         "cat": "Firewall Activity",
@@ -1086,24 +961,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.001",
             "tactic": "Defense Evasion",
-            "technique": "Disable or Modify Tools"
+            "technique": "Disable or Modify Tools",
         },
         "name": "The Windows Firewall Service Has Been Stopped",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "5031": {
         "cat": "Firewall Activity",
         "description": "The Windows Firewall Service Blocked an Inbound Connection.",
         "detection": "The Windows Firewall Service Blocked an Inbound Connection",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "The Windows Firewall Service Blocked an Inbound Connection",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "5136": {
         "cat": "Active Directory",
@@ -1112,11 +983,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1484",
             "tactic": "Defense Evasion / Persistence",
-            "technique": "Domain Policy Modification"
+            "technique": "Domain Policy Modification",
         },
         "name": "A Directory Service Object Was Modified",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "5140": {
         "cat": "Network Share",
@@ -1125,24 +996,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1021.002",
             "tactic": "Lateral Movement",
-            "technique": "SMB/Windows Admin Shares"
+            "technique": "SMB/Windows Admin Shares",
         },
         "name": "A Network Share Object Was Accessed",
         "recommendation": "Verify source host and accessed share.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "5141": {
         "cat": "Active Directory",
         "description": "A Directory Service Object Was Deleted.",
         "detection": "A Directory Service Object Was Deleted",
-        "mitre": {
-            "id": "T1070",
-            "tactic": "Unknown",
-            "technique": "T1070"
-        },
+        "mitre": {"id": "T1070", "tactic": "Unknown", "technique": "T1070"},
         "name": "A Directory Service Object Was Deleted",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "5142": {
         "cat": "Network Share",
@@ -1151,24 +1018,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1021.002",
             "tactic": "Lateral Movement",
-            "technique": "Remote Services: SMB/Windows File Sharing"
+            "technique": "Remote Services: SMB/Windows File Sharing",
         },
         "name": "A Network Share Object Was Added",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "5145": {
         "cat": "Network Share",
         "description": "Detailed network share access detected.",
         "detection": "Detailed File Share Access",
-        "mitre": {
-            "id": "T1021.002",
-            "tactic": "Lateral Movement",
-            "technique": "SMB"
-        },
+        "mitre": {"id": "T1021.002", "tactic": "Lateral Movement", "technique": "SMB"},
         "name": "Network Share Object Checked For Specific Access",
         "recommendation": "Investigate unusual file access.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "5156": {
         "cat": "Network Connection",
@@ -1177,24 +1040,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1049",
             "tactic": "Discovery",
-            "technique": "System Network Connections Discovery"
+            "technique": "System Network Connections Discovery",
         },
         "name": "Windows Filtering Platform Allowed a Connection",
         "recommendation": "Monitor unexpected outbound connections.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "5157": {
         "cat": "Network Connection",
         "description": "Windows Filtering Platform Blocked a Network Connection.",
         "detection": "Windows Filtering Platform Blocked a Network Connection",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Windows Filtering Platform Blocked a Network Connection",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "5158": {
         "cat": "General Audit",
@@ -1203,11 +1062,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1571",
             "tactic": "Command and Control",
-            "technique": "Non-Standard Port"
+            "technique": "Non-Standard Port",
         },
         "name": "Port Binding",
         "recommendation": "Investigate uncommon listening ports.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "5379": {
         "cat": "Credential Access",
@@ -1216,37 +1075,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1003",
             "tactic": "Credential Access",
-            "technique": "Credential Hunting"
+            "technique": "Credential Hunting",
         },
         "name": "Credential Manager Vault Read",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "6005": {
         "cat": "System Health",
         "description": "The Event Log Service Was Started (System Boot Init).",
         "detection": "The Event Log Service Was Started (System Boot Init)",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "The Event Log Service Was Started (System Boot Init)",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "6006": {
         "cat": "System Health",
         "description": "The Event Log Service Was Stopped (System Shutdown).",
         "detection": "The Event Log Service Was Stopped (System Shutdown)",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "The Event Log Service Was Stopped (System Shutdown)",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "7": {
         "cat": "General Audit",
@@ -1255,11 +1106,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1574",
             "tactic": "Persistence",
-            "technique": "Hijack Execution Flow"
+            "technique": "Hijack Execution Flow",
         },
         "name": "Sysmon Image Loaded",
         "recommendation": "Look for unsigned DLLs.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "7040": {
         "cat": "System Health",
@@ -1268,11 +1119,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1543.003",
             "tactic": "Persistence",
-            "technique": "Windows Service"
+            "technique": "Windows Service",
         },
         "name": "Service Startup Config Altered (Defenses Impaired)",
         "recommendation": "Review service startup type.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "7045": {
         "cat": "General Audit",
@@ -1281,11 +1132,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1543.003",
             "tactic": "Persistence",
-            "technique": "Create or Modify System Process"
+            "technique": "Create or Modify System Process",
         },
         "name": "New Windows Service Installed",
         "recommendation": "Validate service binary and publisher.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "8": {
         "cat": "General Audit",
@@ -1294,11 +1145,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1055",
             "tactic": "Defense Evasion",
-            "technique": "Process Injection"
+            "technique": "Process Injection",
         },
         "name": "Remote Thread Created",
         "recommendation": "Investigate possible code injection.",
-        "severity": "High"
+        "severity": "High",
     },
     "800": {
         "cat": "PowerShell",
@@ -1307,11 +1158,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1059.001",
             "tactic": "Execution",
-            "technique": "Command and Scripting Interpreter: PowerShell"
+            "technique": "Command and Scripting Interpreter: PowerShell",
         },
         "name": "PowerShell Pipeline Execution Detail Command",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_1": {
         "cat": "Sysmon Telemetry",
@@ -1320,11 +1171,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1059",
             "tactic": "Execution",
-            "technique": "Command and Scripting Interpreter"
+            "technique": "Command and Scripting Interpreter",
         },
         "name": "Sysmon: Process Creation Trace",
         "recommendation": "Inspect parent process and command line.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_10": {
         "cat": "Sysmon Telemetry",
@@ -1333,11 +1184,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1003",
             "tactic": "Credential Access",
-            "technique": "OS Credential Dumping"
+            "technique": "OS Credential Dumping",
         },
         "name": "Sysmon: ProcessAccess Detected (LSASS Injection)",
         "recommendation": "Review for LSASS access.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_11": {
         "cat": "Sysmon Telemetry",
@@ -1346,11 +1197,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1105",
             "tactic": "Command and Control",
-            "technique": "Ingress Tool Transfer"
+            "technique": "Ingress Tool Transfer",
         },
         "name": "Sysmon: FileCreate Detected (Malicious Dropper)",
         "recommendation": "Inspect suspicious file paths.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_12": {
         "cat": "Sysmon Telemetry",
@@ -1359,11 +1210,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1112",
             "tactic": "Defense Evasion",
-            "technique": "Modify Registry"
+            "technique": "Modify Registry",
         },
         "name": "Sysmon: RegistryEvent (Object Created/Deleted)",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_13": {
         "cat": "Sysmon Telemetry",
@@ -1372,11 +1223,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1112",
             "tactic": "Defense Evasion",
-            "technique": "Modify Registry"
+            "technique": "Modify Registry",
         },
         "name": "Sysmon: RegistryEvent (Value Set)",
         "recommendation": "Review persistence locations.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_14": {
         "cat": "Sysmon Registry",
@@ -1385,24 +1236,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1112",
             "tactic": "Defense Evasion",
-            "technique": "Modify Registry"
+            "technique": "Modify Registry",
         },
         "name": "Sysmon: RegistryEvent Object Renamed",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_15": {
         "cat": "Sysmon Telemetry",
         "description": "Sysmon: Alternate Data Stream Detected.",
         "detection": "Sysmon: Alternate Data Stream Detected",
-        "mitre": {
-            "id": "T1564",
-            "tactic": "Unknown",
-            "technique": "T1564"
-        },
+        "mitre": {"id": "T1564", "tactic": "Unknown", "technique": "T1564"},
         "name": "Sysmon: Alternate Data Stream Detected",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_16": {
         "cat": "Sysmon Diagnostics",
@@ -1411,11 +1258,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1562.001",
             "tactic": "Defense Evasion",
-            "technique": "Disable or Modify Tools"
+            "technique": "Disable or Modify Tools",
         },
         "name": "Sysmon: Sysmon Configuration Mismatch/Updated",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_17": {
         "cat": "Sysmon IPC",
@@ -1424,11 +1271,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1570",
             "tactic": "Lateral Movement",
-            "technique": "Lateral Tool Transfer"
+            "technique": "Lateral Tool Transfer",
         },
         "name": "Sysmon: PipeEvent Created (Named Pipe Lateral Movement)",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_18": {
         "cat": "Sysmon IPC",
@@ -1437,24 +1284,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1570",
             "tactic": "Lateral Movement",
-            "technique": "Lateral Tool Transfer"
+            "technique": "Lateral Tool Transfer",
         },
         "name": "Sysmon: PipeEvent Connected",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_19": {
         "cat": "Sysmon WMI",
         "description": "Sysmon: WmiEvent WmiEventFilter Activity Detected.",
         "detection": "Sysmon: WmiEvent WmiEventFilter Activity Detected",
-        "mitre": {
-            "id": "T1546.003",
-            "tactic": "Unknown",
-            "technique": "T1546.003"
-        },
+        "mitre": {"id": "T1546.003", "tactic": "Unknown", "technique": "T1546.003"},
         "name": "Sysmon: WmiEvent WmiEventFilter Activity Detected",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_2": {
         "cat": "Sysmon Telemetry",
@@ -1463,24 +1306,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1070.006",
             "tactic": "Defense Evasion",
-            "technique": "Indicator Removal: Timestomp"
+            "technique": "Indicator Removal: Timestomp",
         },
         "name": "Sysmon: A Process Changed a File Creation Time",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_20": {
         "cat": "Sysmon WMI",
         "description": "Sysmon: WmiEvent WmiEventConsumer Activity.",
         "detection": "Sysmon: WmiEvent WmiEventConsumer Activity",
-        "mitre": {
-            "id": "T1546.003",
-            "tactic": "Unknown",
-            "technique": "T1546.003"
-        },
+        "mitre": {"id": "T1546.003", "tactic": "Unknown", "technique": "T1546.003"},
         "name": "Sysmon: WmiEvent WmiEventConsumer Activity",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_21": {
         "cat": "Sysmon WMI",
@@ -1489,24 +1328,20 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1546.003",
             "tactic": "Persistence",
-            "technique": "WMI Event Subscription"
+            "technique": "WMI Event Subscription",
         },
         "name": "Sysmon: WmiEvent ConsumerToFilter Binding Activity Detected",
         "recommendation": "Review WMI persistence subscriptions.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_22": {
         "cat": "Sysmon Telemetry",
         "description": "Sysmon: Operational DNS Query Dispatched.",
         "detection": "Sysmon: Operational DNS Query Dispatched",
-        "mitre": {
-            "id": "T1071.004",
-            "tactic": "Unknown",
-            "technique": "T1071.004"
-        },
+        "mitre": {"id": "T1071.004", "tactic": "Unknown", "technique": "T1071.004"},
         "name": "Sysmon: Operational DNS Query Dispatched",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_23": {
         "cat": "Sysmon File",
@@ -1515,37 +1350,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1070.004",
             "tactic": "Defense Evasion",
-            "technique": "Indicator Removal: File Deletion"
+            "technique": "Indicator Removal: File Deletion",
         },
         "name": "Sysmon: FileDelete Restleaved (File Asset Wiped)",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_24": {
         "cat": "Sysmon Clipboard",
         "description": "Clipboard contents changed.",
         "detection": "Clipboard Changed",
-        "mitre": {
-            "id": "T1115",
-            "tactic": "Collection",
-            "technique": "Clipboard Data"
-        },
+        "mitre": {"id": "T1115", "tactic": "Collection", "technique": "Clipboard Data"},
         "name": "Sysmon: Clipboard Changed Tracking Event",
         "recommendation": "Normal activity; monitor if clipboard exfiltration suspected.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "sysmon_25": {
         "cat": "Defense Evasion",
         "description": "Sysmon: Process Tampering (Process Hollowing).",
         "detection": "Sysmon: Process Tampering (Process Hollowing)",
-        "mitre": {
-            "id": "T1036",
-            "tactic": "Unknown",
-            "technique": "T1036"
-        },
+        "mitre": {"id": "T1036", "tactic": "Unknown", "technique": "T1036"},
         "name": "Sysmon: Process Tampering (Process Hollowing)",
         "recommendation": "Review the event manually.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "sysmon_26": {
         "cat": "Sysmon Telemetry",
@@ -1554,11 +1381,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1486",
             "tactic": "Impact",
-            "technique": "Data Encrypted for Impact (Ransomware Operational Activity)"
+            "technique": "Data Encrypted for Impact (Ransomware Operational Activity)",
         },
         "name": "Sysmon: FileDelete Detected (Anti-Ransomware Ingest)",
         "recommendation": "Review the event manually.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_3": {
         "cat": "Sysmon Telemetry",
@@ -1567,37 +1394,29 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1071",
             "tactic": "Command and Control",
-            "technique": "Application Layer Protocol"
+            "technique": "Application Layer Protocol",
         },
         "name": "Sysmon: Network Connection Detected",
         "recommendation": "Investigate suspicious remote IPs.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "sysmon_4": {
         "cat": "Sysmon Diagnostics",
         "description": "Sysmon: Sysmon Service Status Changed.",
         "detection": "Sysmon: Sysmon Service Status Changed",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Sysmon: Sysmon Service Status Changed",
         "recommendation": "Review the event manually.",
-        "severity": "Informational"
+        "severity": "Informational",
     },
     "sysmon_5": {
         "cat": "Sysmon Telemetry",
         "description": "Sysmon: Process Terminated Event.",
         "detection": "Sysmon: Process Terminated Event",
-        "mitre": {
-            "id": "N/A",
-            "tactic": "Unknown",
-            "technique": "Unknown"
-        },
+        "mitre": {"id": "N/A", "tactic": "Unknown", "technique": "Unknown"},
         "name": "Sysmon: Process Terminated Event",
         "recommendation": "Review the event manually.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_6": {
         "cat": "Sysmon Telemetry",
@@ -1606,11 +1425,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1547.006",
             "tactic": "Persistence / Privilege Escalation",
-            "technique": "Boot or Logon Autostart Execution: Kernel Modules and Drivers"
+            "technique": "Boot or Logon Autostart Execution: Kernel Modules and Drivers",
         },
         "name": "Sysmon: Kernel Driver Loaded",
         "recommendation": "Review the event manually.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_7": {
         "cat": "Sysmon Telemetry",
@@ -1619,11 +1438,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1574",
             "tactic": "Persistence",
-            "technique": "Hijack Execution Flow"
+            "technique": "Hijack Execution Flow",
         },
         "name": "Sysmon: DLL Image Loaded (Potential Injection)",
         "recommendation": "Look for unsigned DLLs.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "sysmon_8": {
         "cat": "Sysmon Telemetry",
@@ -1632,11 +1451,11 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1055",
             "tactic": "Defense Evasion",
-            "technique": "Process Injection"
+            "technique": "Process Injection",
         },
         "name": "Sysmon: CreateRemoteThread Detected (Code Injection)",
         "recommendation": "Investigate possible code injection.",
-        "severity": "High"
+        "severity": "High",
     },
     "sysmon_9": {
         "cat": "Sysmon Telemetry",
@@ -1645,12 +1464,12 @@ WINDOWS_EVENT_RULES = {
         "mitre": {
             "id": "T1003.006",
             "tactic": "Credential Access",
-            "technique": "OS Credential Dumping: DCC2/Cached Domain Credentials"
+            "technique": "OS Credential Dumping: DCC2/Cached Domain Credentials",
         },
         "name": "Sysmon: RawAccessRead Detected",
         "recommendation": "Review the event manually.",
-        "severity": "High"
-    }
+        "severity": "High",
+    },
 }
 
 # ============================================================================
@@ -1663,21 +1482,17 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1562",
             "tactic": "Defense Evasion",
-            "technique": "Impair Defenses"
+            "technique": "Impair Defenses",
         },
         "recommendation": "Verify modification.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "bitsadmin.exe": {
         "description": "BITSAdmin executed.",
         "detection": "BITSAdmin Execution",
-        "mitre": {
-            "id": "T1197",
-            "tactic": "Persistence",
-            "technique": "BITS Jobs"
-        },
+        "mitre": {"id": "T1197", "tactic": "Persistence", "technique": "BITS Jobs"},
         "recommendation": "Check scheduled transfers.",
-        "severity": "High"
+        "severity": "High",
     },
     "certutil.exe": {
         "description": "CertUtil may download or decode payloads.",
@@ -1685,10 +1500,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1105",
             "tactic": "Command and Control",
-            "technique": "Ingress Tool Transfer"
+            "technique": "Ingress Tool Transfer",
         },
         "recommendation": "Investigate downloaded files.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "cmd.exe": {
         "description": "Windows command shell launched.",
@@ -1696,10 +1511,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1059.003",
             "tactic": "Execution",
-            "technique": "Windows Command Shell"
+            "technique": "Windows Command Shell",
         },
         "recommendation": "Inspect executed commands.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "diskshadow.exe": {
         "description": "DiskShadow executed.",
@@ -1707,10 +1522,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1003",
             "tactic": "Credential Access",
-            "technique": "OS Credential Dumping"
+            "technique": "OS Credential Dumping",
         },
         "recommendation": "Review snapshot creation.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "mimikatz.exe": {
         "description": "Known credential dumping tool.",
@@ -1718,21 +1533,17 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1003",
             "tactic": "Credential Access",
-            "technique": "Credential Dumping"
+            "technique": "Credential Dumping",
         },
         "recommendation": "Immediately isolate host.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "mshta.exe": {
         "description": "MSHTA launched.",
         "detection": "MSHTA Execution",
-        "mitre": {
-            "id": "T1218.005",
-            "tactic": "Defense Evasion",
-            "technique": "Mshta"
-        },
+        "mitre": {"id": "T1218.005", "tactic": "Defense Evasion", "technique": "Mshta"},
         "recommendation": "Inspect remote URLs.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "net.exe": {
         "description": "net.exe executed.",
@@ -1740,10 +1551,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1087",
             "tactic": "Discovery",
-            "technique": "Account Discovery"
+            "technique": "Account Discovery",
         },
         "recommendation": "Inspect account enumeration.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "net1.exe": {
         "description": "net1.exe executed.",
@@ -1751,10 +1562,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1087",
             "tactic": "Discovery",
-            "technique": "Account Discovery"
+            "technique": "Account Discovery",
         },
         "recommendation": "Inspect account enumeration.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "nltest.exe": {
         "description": "NLTEST executed.",
@@ -1762,21 +1573,17 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1018",
             "tactic": "Discovery",
-            "technique": "Remote System Discovery"
+            "technique": "Remote System Discovery",
         },
         "recommendation": "Inspect domain enumeration.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "powershell.exe": {
         "description": "PowerShell executed.",
         "detection": "PowerShell Execution",
-        "mitre": {
-            "id": "T1059.001",
-            "tactic": "Execution",
-            "technique": "PowerShell"
-        },
+        "mitre": {"id": "T1059.001", "tactic": "Execution", "technique": "PowerShell"},
         "recommendation": "Inspect command line for EncodedCommand, DownloadString, IEX.",
-        "severity": "High"
+        "severity": "High",
     },
     "procdump.exe": {
         "description": "ProcDump executed.",
@@ -1784,32 +1591,24 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1003.001",
             "tactic": "Credential Access",
-            "technique": "LSASS Memory"
+            "technique": "LSASS Memory",
         },
         "recommendation": "Investigate LSASS dump.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "psexec.exe": {
         "description": "PsExec executed.",
         "detection": "PsExec Execution",
-        "mitre": {
-            "id": "T1021.002",
-            "tactic": "Lateral Movement",
-            "technique": "SMB"
-        },
+        "mitre": {"id": "T1021.002", "tactic": "Lateral Movement", "technique": "SMB"},
         "recommendation": "Investigate remote execution.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "pwsh.exe": {
         "description": "PowerShell Core executed.",
         "detection": "PowerShell Core",
-        "mitre": {
-            "id": "T1059.001",
-            "tactic": "Execution",
-            "technique": "PowerShell"
-        },
+        "mitre": {"id": "T1059.001", "tactic": "Execution", "technique": "PowerShell"},
         "recommendation": "Review executed commands.",
-        "severity": "High"
+        "severity": "High",
     },
     "regsvr32.exe": {
         "description": "Regsvr32 executed.",
@@ -1817,10 +1616,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1218.010",
             "tactic": "Defense Evasion",
-            "technique": "Regsvr32"
+            "technique": "Regsvr32",
         },
         "recommendation": "Look for Squiblydoo behavior.",
-        "severity": "High"
+        "severity": "High",
     },
     "rundll32.exe": {
         "description": "RunDLL32 executed.",
@@ -1828,10 +1627,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1218.011",
             "tactic": "Defense Evasion",
-            "technique": "RunDLL32"
+            "technique": "RunDLL32",
         },
         "recommendation": "Validate DLL path.",
-        "severity": "High"
+        "severity": "High",
     },
     "sc.exe": {
         "description": "Service Control Manager command.",
@@ -1839,10 +1638,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1543.003",
             "tactic": "Persistence",
-            "technique": "Windows Service"
+            "technique": "Windows Service",
         },
         "recommendation": "Review service changes.",
-        "severity": "Medium"
+        "severity": "Medium",
     },
     "schtasks.exe": {
         "description": "schtasks executed.",
@@ -1850,10 +1649,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1053.005",
             "tactic": "Persistence",
-            "technique": "Scheduled Task"
+            "technique": "Scheduled Task",
         },
         "recommendation": "Inspect created tasks.",
-        "severity": "High"
+        "severity": "High",
     },
     "vssadmin.exe": {
         "description": "Shadow copies manipulated.",
@@ -1861,10 +1660,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1490",
             "tactic": "Impact",
-            "technique": "Inhibit System Recovery"
+            "technique": "Inhibit System Recovery",
         },
         "recommendation": "Possible ransomware.",
-        "severity": "Critical"
+        "severity": "Critical",
     },
     "whoami.exe": {
         "description": "whoami executed.",
@@ -1872,10 +1671,10 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1033",
             "tactic": "Discovery",
-            "technique": "System Owner Discovery"
+            "technique": "System Owner Discovery",
         },
         "recommendation": "Review user context.",
-        "severity": "Low"
+        "severity": "Low",
     },
     "wmic.exe": {
         "description": "WMIC executed.",
@@ -1883,161 +1682,125 @@ PROCESS_RULES = {
         "mitre": {
             "id": "T1047",
             "tactic": "Execution",
-            "technique": "Windows Management Instrumentation"
+            "technique": "Windows Management Instrumentation",
         },
         "recommendation": "Review WMI queries.",
-        "severity": "High"
-    }
+        "severity": "High",
+    },
 }
 
 # ============================================================================
 # MITRE ATT&CK GLOSSARY (technique/tactic resolution)
 # ============================================================================
 MITRE_MATRIX_GLOSSARY = {
-    "T1003": {
-        "tactic": "Credential Access",
-        "technique": "Credential Hunting"
-    },
+    "T1003": {"tactic": "Credential Access", "technique": "Credential Hunting"},
     "T1003.001": {
         "tactic": "Credential Access",
-        "technique": "OS Credential Dumping: LSASS Memory"
+        "technique": "OS Credential Dumping: LSASS Memory",
     },
     "T1003.006": {
         "tactic": "Credential Access",
-        "technique": "OS Credential Dumping: DCC2/Cached Domain Credentials"
+        "technique": "OS Credential Dumping: DCC2/Cached Domain Credentials",
     },
     "T1021.001": {
         "tactic": "Lateral Movement",
-        "technique": "Remote Services: Remote Desktop Services"
+        "technique": "Remote Services: Remote Desktop Services",
     },
     "T1021.002": {
         "tactic": "Lateral Movement",
-        "technique": "Remote Services: SMB/Windows File Sharing"
+        "technique": "Remote Services: SMB/Windows File Sharing",
     },
     "T1053.005": {
         "tactic": "Persistence",
-        "technique": "Scheduled Task/Job: Scheduled Task"
+        "technique": "Scheduled Task/Job: Scheduled Task",
     },
     "T1055": {
         "tactic": "Privilege Escalation / Defense Evasion",
-        "technique": "Process Injection"
+        "technique": "Process Injection",
     },
     "T1055.012": {
         "tactic": "Privilege Escalation / Defense Evasion",
-        "technique": "Process Injection: Process Hollowing"
+        "technique": "Process Injection: Process Hollowing",
     },
-    "T1059": {
-        "tactic": "Execution",
-        "technique": "Command and Scripting Interpreter"
-    },
+    "T1059": {"tactic": "Execution", "technique": "Command and Scripting Interpreter"},
     "T1059.001": {
         "tactic": "Execution",
-        "technique": "Command and Scripting Interpreter: PowerShell"
+        "technique": "Command and Scripting Interpreter: PowerShell",
     },
     "T1059.003": {
         "tactic": "Execution",
-        "technique": "Command and Scripting Interpreter: Windows Command Shell"
+        "technique": "Command and Scripting Interpreter: Windows Command Shell",
     },
     "T1068": {
         "tactic": "Privilege Escalation",
-        "technique": "Exploitation for Privilege Escalation"
+        "technique": "Exploitation for Privilege Escalation",
     },
-    "T1070.001": {
-        "tactic": "Defense Evasion",
-        "technique": "Clear Windows Event Logs"
-    },
+    "T1070.001": {"tactic": "Defense Evasion", "technique": "Clear Windows Event Logs"},
     "T1070.004": {
         "tactic": "Defense Evasion",
-        "technique": "Indicator Removal: File Deletion"
+        "technique": "Indicator Removal: File Deletion",
     },
     "T1070.006": {
         "tactic": "Defense Evasion",
-        "technique": "Indicator Removal: Timestomp"
+        "technique": "Indicator Removal: Timestomp",
     },
-    "T1078": {
-        "tactic": "Defense Evasion / Persistence",
-        "technique": "Valid Accounts"
-    },
+    "T1078": {"tactic": "Defense Evasion / Persistence", "technique": "Valid Accounts"},
     "T1078.002": {
         "tactic": "Defense Evasion / Persistence",
-        "technique": "Valid Accounts: Domain Accounts"
+        "technique": "Valid Accounts: Domain Accounts",
     },
-    "T1087": {
-        "tactic": "Discovery",
-        "technique": "Account Discovery"
-    },
-    "T1098": {
-        "tactic": "Persistence",
-        "technique": "Account Manipulation"
-    },
+    "T1087": {"tactic": "Discovery", "technique": "Account Discovery"},
+    "T1098": {"tactic": "Persistence", "technique": "Account Manipulation"},
     "T1105": {
         "tactic": "Command and Control",
-        "technique": "Ingress Tool Transfer (Malicious Dropper File)"
+        "technique": "Ingress Tool Transfer (Malicious Dropper File)",
     },
-    "T1110": {
-        "tactic": "Credential Access",
-        "technique": "Brute Force"
-    },
+    "T1110": {"tactic": "Credential Access", "technique": "Brute Force"},
     "T1110.003": {
         "tactic": "Credential Access",
-        "technique": "Brute Force: Password Spraying"
+        "technique": "Brute Force: Password Spraying",
     },
-    "T1112": {
-        "tactic": "Defense Evasion",
-        "technique": "Modify Registry"
-    },
-    "T1115": {
-        "tactic": "Collection",
-        "technique": "Clipboard Data Collection"
-    },
-    "T1136.001": {
-        "tactic": "Persistence",
-        "technique": "Local Account Creation"
-    },
+    "T1112": {"tactic": "Defense Evasion", "technique": "Modify Registry"},
+    "T1115": {"tactic": "Collection", "technique": "Clipboard Data Collection"},
+    "T1136.001": {"tactic": "Persistence", "technique": "Local Account Creation"},
     "T1204": {
         "tactic": "Execution",
-        "technique": "User Execution (Malicious Attachment Click)"
+        "technique": "User Execution (Malicious Attachment Click)",
     },
     "T1484": {
         "tactic": "Defense Evasion / Persistence",
-        "technique": "Domain Policy Modification"
+        "technique": "Domain Policy Modification",
     },
     "T1486": {
         "tactic": "Impact",
-        "technique": "Data Encrypted for Impact (Ransomware Operational Activity)"
+        "technique": "Data Encrypted for Impact (Ransomware Operational Activity)",
     },
     "T1543.003": {
         "tactic": "Persistence / Privilege Escalation",
-        "technique": "Windows Service Creation"
+        "technique": "Windows Service Creation",
     },
     "T1547.006": {
         "tactic": "Persistence / Privilege Escalation",
-        "technique": "Boot or Logon Autostart Execution: Kernel Modules and Drivers"
+        "technique": "Boot or Logon Autostart Execution: Kernel Modules and Drivers",
     },
     "T1558": {
         "tactic": "Credential Access",
-        "technique": "Steal or Forge Kerberos Tickets"
+        "technique": "Steal or Forge Kerberos Tickets",
     },
     "T1558.003": {
         "tactic": "Credential Access",
-        "technique": "Steal or Forge Kerberos Tickets: Kerberoasting"
+        "technique": "Steal or Forge Kerberos Tickets: Kerberoasting",
     },
-    "T1562.001": {
-        "tactic": "Defense Evasion",
-        "technique": "Disable or Modify Tools"
-    },
+    "T1562.001": {"tactic": "Defense Evasion", "technique": "Disable or Modify Tools"},
     "T1562.004": {
         "tactic": "Defense Evasion",
-        "technique": "Impair Defenses: Disable or Modify System Firewall"
+        "technique": "Impair Defenses: Disable or Modify System Firewall",
     },
-    "T1570": {
-        "tactic": "Lateral Movement",
-        "technique": "Lateral Tool Transfer"
-    },
+    "T1570": {"tactic": "Lateral Movement", "technique": "Lateral Tool Transfer"},
     "T1574.002": {
         "tactic": "Persistence / Privilege Escalation / Defense Evasion",
-        "technique": "Hijack Execution Flow: DLL Side-Loading"
-    }
+        "technique": "Hijack Execution Flow: DLL Side-Loading",
+    },
 }
 
 # ============================================================================
@@ -2105,15 +1868,63 @@ def get_event_rule(event_id):
     return rule
 
 
-def get_process_rule(process_name):
-    """Authoritative process rule (basename lookup), or None."""
+_DUAL_USE_PROCESS_SIGNALS = {
+    "bcdedit.exe": ("nointegritychecks", "testsigning", "bootdebug"),
+    "bitsadmin.exe": ("http://", "https://"),
+    "certutil.exe": ("-urlcache", "-decode", "-decodehex", "-verifyctl"),
+    "mshta.exe": ("http://", "https://", "javascript:", "vbscript:"),
+    "powershell.exe": (
+        "-enc",
+        "-encodedcommand",
+        "downloadstring",
+        "frombase64string",
+        "-windowstyle hidden",
+        "-w hidden",
+    ),
+    "pwsh.exe": (
+        "-enc",
+        "-encodedcommand",
+        "downloadstring",
+        "frombase64string",
+        "-windowstyle hidden",
+        "-w hidden",
+    ),
+    "regsvr32.exe": ("scrobj.dll", "/i:http", "/i:https", "http://", "https://"),
+    "rundll32.exe": ("javascript:", "url.dll", "control_rundll"),
+    "wmic.exe": ("process call create", "shadowcopy delete", "/node:"),
+}
+
+
+def get_process_rule(process_name, command_line=""):
+    """Return process intelligence, requiring suspicious arguments for dual-use tools."""
     if not process_name:
         return None
-    process = process_name.lower().split("\\")[-1]
+    process = str(process_name).lower().strip().strip('"').split("\\")[-1]
     rule = PROCESS_RULES.get(process)
     if rule is None:
         # allow 'powershell.exe' / 'POWERSHELL.EXE' style mismatches
-        rule = PROCESS_RULES.get(process_name)
+        rule = PROCESS_RULES.get(str(process_name).lower().strip())
+    signals = _DUAL_USE_PROCESS_SIGNALS.get(process)
+    normalized_command = str(command_line or "").lower()
+    if process == "schtasks.exe":
+        risky_task = "/create" in normalized_command and any(
+            marker in normalized_command for marker in ("/ru system", "/sc onstart", "/sc onlogon")
+        )
+        if not risky_task:
+            return None
+        signals = ("/create",)
+    if rule is not None and signals:
+        if not any(signal in normalized_command for signal in signals):
+            return None
+        rule = dict(rule)
+        rule["severity_rationale"] = (
+            "This dual-use utility matched a higher-risk command-line pattern; "
+            "verify the parent process, user, destination and resulting activity."
+        )
+        rule["tuning_notes"] = (
+            "Tune the command-line indicators against approved administrative scripts "
+            "and known software deployment activity."
+        )
     return rule
 
 
@@ -2131,8 +1942,11 @@ def resolve_mitre(mitre_id):
         return {"id": mitre_id or "N/A", "technique": "Unknown", "tactic": "Unknown"}
     entry = MITRE_MATRIX_GLOSSARY.get(mitre_id)
     if entry:
-        return {"id": mitre_id, "technique": entry.get("technique", mitre_id),
-                "tactic": entry.get("tactic", "Unknown")}
+        return {
+            "id": mitre_id,
+            "technique": entry.get("technique", mitre_id),
+            "tactic": entry.get("tactic", "Unknown"),
+        }
     return {"id": mitre_id, "technique": mitre_id, "tactic": "Unknown"}
 
 
@@ -2189,7 +2003,13 @@ def sanitize_process_name(image_path, fallback_name):
     fallback_clean = _clean_process_token(fallback_name)
 
     def _empty(value):
-        return not value or str(value).strip().lower() in {"-", "none", "null", "n/a", "(null)"}
+        return not value or str(value).strip().lower() in {
+            "-",
+            "none",
+            "null",
+            "n/a",
+            "(null)",
+        }
 
     if _empty(img_clean):
         if _empty(fallback_clean):
@@ -2217,7 +2037,7 @@ def build_mitre_block(mitre_id, detection_name="", severity=""):
     Returns the enriched block every read path consumes:
       If a single mitre_id is provided, returns a single block:
       {id, name, technique, tactic, confidence, reason}
-      
+
       If a list of mitre_ids is provided, returns a list of blocks:
       [
           {id, name, technique, tactic, confidence, reason},
@@ -2241,7 +2061,7 @@ def build_mitre_block(mitre_id, detection_name="", severity=""):
             block = build_mitre_block(mid, detection_name, severity)
             results.append(block)
         return results
-    
+
     # Handle single MITRE id (original logic)
     raw_id = str(mitre_id or "").strip()
     if not raw_id or raw_id.lower() in {"n/a", "unknown", "none", "null", "-"}:
@@ -2264,8 +2084,11 @@ def build_mitre_block(mitre_id, detection_name="", severity=""):
 
     severity_key = str(severity or "").strip().capitalize()
     confidence = {
-        "Critical": 0.95, "High": 0.9, "Medium": 0.8,
-        "Low": 0.7, "Informational": 0.5,
+        "Critical": 0.95,
+        "High": 0.9,
+        "Medium": 0.8,
+        "Low": 0.7,
+        "Informational": 0.5,
     }.get(severity_key, 0.5)
 
     reason = str(detection_name or "").strip()
@@ -2302,11 +2125,13 @@ def is_sysmon_event(event_block):
     Alerts and Timeline so the same event classifies identically end-to-end.
     """
     block = event_block or {}
-    haystack = " ".join([
-        str(block.get("channel", "") or ""),
-        str(block.get("source", "") or ""),
-        str(block.get("provider", "") or ""),
-    ]).lower()
+    haystack = " ".join(
+        [
+            str(block.get("channel", "") or ""),
+            str(block.get("source", "") or ""),
+            str(block.get("provider", "") or ""),
+        ]
+    ).lower()
     return "sysmon" in haystack
 
 
@@ -2349,7 +2174,13 @@ def enrich_log_payload(event_id, current_severity="", command_line=""):
             resolved_severity = "High"
             mitre_id = "T1059.001"
 
-    if current_severity and str(current_severity).strip().lower() not in ["info", "informational", "", "none", "unknown"]:
+    if current_severity and str(current_severity).strip().lower() not in [
+        "info",
+        "informational",
+        "",
+        "none",
+        "unknown",
+    ]:
         resolved_severity = current_severity
 
     mitre_details = resolve_mitre(mitre_id)
@@ -2357,9 +2188,7 @@ def enrich_log_payload(event_id, current_severity="", command_line=""):
     # Full enriched MITRE block (id/name/technique/tactic/confidence/reason,
     # "Unmapped" for events with no applicable mapping) — the single shape
     # every consumer renders.
-    mitre_block = build_mitre_block(
-        mitre_id, rule["detection"], resolved_severity
-    )
+    mitre_block = build_mitre_block(mitre_id, rule["detection"], resolved_severity)
 
     return {
         "detection": rule["detection"],

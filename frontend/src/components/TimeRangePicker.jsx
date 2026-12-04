@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Clock, Calendar } from "lucide-react";
+import { Clock, ChevronDown } from "lucide-react";
 
 const TIME_PRESETS = [
   { label: "Last 15 minutes", value: "last_15m" },

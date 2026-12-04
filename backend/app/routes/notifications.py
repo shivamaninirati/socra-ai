@@ -1,10 +1,9 @@
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_roles
 from app.storage.storage_manager import storage_manager
 
 logger = logging.getLogger(__name__)
@@ -39,7 +38,7 @@ def _resolve_user_id(current_user: dict) -> str:
     return str(user_id)
 
 
-def _normalize_severity_filter(severity: Optional[str]):
+def _normalize_severity_filter(severity: str | None):
     """Return a valid subset of Critical/High, or None for both."""
     if not severity:
         return None
@@ -69,13 +68,17 @@ def get_notification_summary(current_user: dict = Depends(get_current_user)):
 def acknowledge_notification(
     request: AcknowledgeRequest,
     current_user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
 ):
     """Acknowledge a persisted notification."""
     user_id = _resolve_user_id(current_user)
     try:
         success = storage_manager.acknowledge_notification(user_id, request.notification_id)
         if not success:
-            raise HTTPException(status_code=404, detail="Notification not found or could not be acknowledged")
+            raise HTTPException(
+                status_code=404,
+                detail="Notification not found or could not be acknowledged",
+            )
         return {"success": True}
     except HTTPException:
         raise
@@ -88,13 +91,17 @@ def acknowledge_notification(
 def resolve_notification(
     request: ResolveRequest,
     current_user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
 ):
     """Resolve a persisted notification."""
     user_id = _resolve_user_id(current_user)
     try:
         success = storage_manager.resolve_notification(user_id, request.notification_id)
         if not success:
-            raise HTTPException(status_code=404, detail="Notification not found or could not be resolved")
+            raise HTTPException(
+                status_code=404,
+                detail="Notification not found or could not be resolved",
+            )
         return {"success": True}
     except HTTPException:
         raise
@@ -118,7 +125,7 @@ def get_today_notifications(
     current_user: dict = Depends(get_current_user),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    severity: Optional[str] = Query(None),
+    severity: str | None = Query(None),
 ):
     """Return today's High/Critical event-derived notifications, read and unread."""
     user_id = _resolve_user_id(current_user)
@@ -141,7 +148,8 @@ def get_today_notifications(
         if not isinstance(items, list):
             items = []
         eligible_items = [
-            item for item in items
+            item
+            for item in items
             if isinstance(item, dict)
             and str(item.get("severity", "")).strip().capitalize() in NOTIFICATION_SEVERITIES
             and (
@@ -180,15 +188,20 @@ def get_unread_count(current_user: dict = Depends(get_current_user)):
 async def mark_notification_read(
     request: MarkReadRequest,
     current_user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
 ):
     """Mark one event-derived notification as read for this user."""
     user_id = _resolve_user_id(current_user)
     try:
         success = storage_manager.mark_derived_read(user_id, request.notification_id)
         if not success:
-            raise HTTPException(status_code=404, detail="Notification not found or could not be marked as read")
+            raise HTTPException(
+                status_code=404,
+                detail="Notification not found or could not be marked as read",
+            )
 
         from app.services.live_soc_service import live_soc
+
         await live_soc._broadcast_notification_update()
         return {"success": True}
     except HTTPException:
@@ -199,7 +212,10 @@ async def mark_notification_read(
 
 
 @router.patch("/mark-all-read")
-async def mark_all_notifications_read(current_user: dict = Depends(get_current_user)):
+async def mark_all_notifications_read(
+    current_user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     """Mark today's High/Critical event-derived notifications as read."""
     user_id = _resolve_user_id(current_user)
     try:
@@ -208,6 +224,7 @@ async def mark_all_notifications_read(current_user: dict = Depends(get_current_u
             raise HTTPException(status_code=500, detail="Failed to mark all as read")
 
         from app.services.live_soc_service import live_soc
+
         await live_soc._broadcast_notification_update()
         logger.info("[Notifications] Mark all read: user_id=%s", user_id)
         return {"success": True}

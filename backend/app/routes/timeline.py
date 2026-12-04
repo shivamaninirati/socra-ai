@@ -1,7 +1,6 @@
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from math import ceil
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
@@ -14,11 +13,7 @@ from app.registry.windows_event_registry import (
 from app.routes.logs import _normalize_stored_severity
 from app.services.filter_cache_service import filter_cache
 
-router = APIRouter(
-    prefix="/timeline",
-    tags=["Timeline"],
-    dependencies=[Depends(get_current_user)]
-)
+router = APIRouter(prefix="/timeline", tags=["Timeline"], dependencies=[Depends(get_current_user)])
 
 
 # ==========================================================================
@@ -40,7 +35,7 @@ def _parse_iso_naive(value):
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+            dt = dt.astimezone(UTC).replace(tzinfo=None)
         return dt.isoformat(timespec="seconds")
     except Exception:
         return None
@@ -96,9 +91,7 @@ def _build_timeline_entry(item):
     # the Alerts path, so the same event never resolves differently between
     # Alerts and Timeline.
     lookup_id = resolve_event_lookup_id(ev)
-    enriched = enrich_log_payload(
-        lookup_id, det.get("severity", ""), ev.get("command_line", "")
-    )
+    enriched = enrich_log_payload(lookup_id, det.get("severity", ""), ev.get("command_line", ""))
 
     mitre_raw = det.get("mitre")
     if isinstance(mitre_raw, list):
@@ -146,14 +139,14 @@ def _build_timeline_entry(item):
 @router.get("/events")
 def get_timeline_events(
     range: str = "all",
-    from_time: Optional[str] = Query(None, alias="from"),
-    to: Optional[str] = Query(None),
-    host: Optional[str] = None,
-    user: Optional[str] = None,
-    process: Optional[str] = None,
-    event_id: Optional[str] = None,
-    severity: Optional[str] = None,
-    mitre: Optional[str] = None,
+    from_time: str | None = Query(None, alias="from"),
+    to: str | None = Query(None),
+    host: str | None = None,
+    user: str | None = None,
+    process: str | None = None,
+    event_id: str | None = None,
+    severity: str | None = None,
+    mitre: str | None = None,
     page: int = 1,
     limit: int = 100,
 ):

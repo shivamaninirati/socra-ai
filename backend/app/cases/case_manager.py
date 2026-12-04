@@ -1,5 +1,5 @@
-from datetime import datetime
 import uuid
+from datetime import datetime
 
 from app.storage.sqlite_storage import sqlite_storage
 
@@ -121,9 +121,7 @@ class CaseManager:
                 continue
             value = str(value).strip()
             if key == "priority" and value not in CASE_PRIORITIES:
-                raise ValueError(
-                    f"Invalid priority. Must be one of: {', '.join(CASE_PRIORITIES)}"
-                )
+                raise ValueError(f"Invalid priority. Must be one of: {', '.join(CASE_PRIORITIES)}")
             if case.get(key) != value:
                 case[key] = value
                 changed.append(key)
@@ -131,11 +129,13 @@ class CaseManager:
         if changed:
             case["updated_at"] = datetime.now().isoformat()
             action = "Updated: " + ", ".join(k.capitalize() for k in changed)
-            case["timeline"].append({
-                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "action": action,
-                "by": changed_by or "SOC Analyst",
-            })
+            case["timeline"].append(
+                {
+                    "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "action": action,
+                    "by": changed_by or "SOC Analyst",
+                }
+            )
             sqlite_storage.save_case(case)
             sqlite_storage.flush(timeout=30.0)
         return case
@@ -146,19 +146,19 @@ class CaseManager:
 
     def update_status(self, case_id, status, changed_by=None):
         if status not in CASE_STATUSES:
-            raise ValueError(
-                f"Invalid status. Must be one of: {', '.join(CASE_STATUSES)}"
-            )
+            raise ValueError(f"Invalid status. Must be one of: {', '.join(CASE_STATUSES)}")
         case = self.get_case(case_id)
         if not case:
             return None
         case["status"] = status
         case["updated_at"] = datetime.now().isoformat()
-        case["timeline"].append({
-            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "action": f"Status changed to {status}",
-            "by": changed_by or "SOC Analyst",
-        })
+        case["timeline"].append(
+            {
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "action": f"Status changed to {status}",
+                "by": changed_by or "SOC Analyst",
+            }
+        )
         sqlite_storage.save_case(case)
         sqlite_storage.flush(timeout=30.0)
         return case
@@ -173,11 +173,13 @@ class CaseManager:
             return None
         case["assigned_to"] = analyst
         case["updated_at"] = datetime.now().isoformat()
-        case["timeline"].append({
-            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "action": f"Assigned to {analyst}",
-            "by": assigned_by or "SOC Analyst",
-        })
+        case["timeline"].append(
+            {
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "action": f"Assigned to {analyst}",
+                "by": assigned_by or "SOC Analyst",
+            }
+        )
         sqlite_storage.save_case(case)
         sqlite_storage.flush(timeout=30.0)
         return case
@@ -197,11 +199,13 @@ class CaseManager:
         if author:
             note_entry["author"] = author
         case["notes"].append(note_entry)
-        case["timeline"].append({
-            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "action": "Investigation Note Added",
-            "by": author or "SOC Analyst",
-        })
+        case["timeline"].append(
+            {
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "action": "Investigation Note Added",
+                "by": author or "SOC Analyst",
+            }
+        )
         case["updated_at"] = datetime.now().isoformat()
         sqlite_storage.save_case(case)
         sqlite_storage.flush(timeout=30.0)

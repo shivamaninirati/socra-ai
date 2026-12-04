@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- provider and hook are intentionally colocated */
 import {
   createContext,
   useCallback,

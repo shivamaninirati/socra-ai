@@ -9,7 +9,7 @@ browser (SQL pushdown) — the full dataset is never loaded client-side.
 """
 
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -51,7 +51,7 @@ def _time_from(time_range):
 # Predefined hunts. `filters` are REAL telemetry criteria (structured columns,
 # JSON fields, keywords) executed server-side by _hunt_where — every result is
 # a genuine stored event, never fabricated.
-HUNTS = {
+HUNTS: dict[str, dict[str, Any]] = {
     "powershell": {
         "name": "PowerShell Abuse",
         "mitre": "T1059.001",
@@ -64,14 +64,22 @@ HUNTS = {
         "mitre": "T1059.001",
         "severity": "Critical",
         "description": "PowerShell with encoded / bypass arguments",
-        "filters": {"process": "powershell", "keywords": ["-enc", "encodedcommand", "bypass"], "limit": 200},
+        "filters": {
+            "process": "powershell",
+            "keywords": ["-enc", "encodedcommand", "bypass"],
+            "limit": 200,
+        },
     },
     "rdp": {
         "name": "Remote Desktop Logons",
         "mitre": "T1021.001",
         "severity": "Medium",
         "description": "Logon event 4624 with logon type 10 (RDP)",
-        "filters": {"event_id": "4624", "json_fields": [{"field": "$.event.logon_type", "value": "10"}], "limit": 200},
+        "filters": {
+            "event_id": "4624",
+            "json_fields": [{"field": "$.event.logon_type", "value": "10"}],
+            "limit": 200,
+        },
     },
     "bruteforce": {
         "name": "Brute Force Login",
@@ -85,7 +93,10 @@ HUNTS = {
         "mitre": "T1547",
         "severity": "High",
         "description": "Scheduled tasks / Run keys / startup activity",
-        "filters": {"keywords": ["schtasks", "RunOnce", "reg add", "autorun"], "limit": 200},
+        "filters": {
+            "keywords": ["schtasks", "RunOnce", "reg add", "autorun"],
+            "limit": 200,
+        },
     },
 }
 
@@ -93,12 +104,7 @@ HUNTS = {
 def _escape_like(value: str) -> str:
     """Escape LIKE wildcards so hunt terms match literally (same as the search
     engine)."""
-    return (
-        str(value)
-        .replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_")
-    )
+    return str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _hunt_where(filters: dict):
@@ -161,15 +167,16 @@ class HuntRequest(BaseModel):
 
 class HuntSearchRequest(BaseModel):
     """Custom hunt criteria — every field is optional; all are ANDed."""
-    event_id: Optional[str] = None
-    process: Optional[str] = None
-    pid: Optional[str] = None
-    host: Optional[str] = None
-    user: Optional[str] = None
-    mitre: Optional[str] = None
-    severity: Optional[str] = None
-    time_range: Optional[str] = None
-    keyword: Optional[str] = None
+
+    event_id: str | None = None
+    process: str | None = None
+    pid: str | None = None
+    host: str | None = None
+    user: str | None = None
+    mitre: str | None = None
+    severity: str | None = None
+    time_range: str | None = None
+    keyword: str | None = None
     limit: int = 200
 
 
@@ -228,7 +235,7 @@ def run_hunt(request: HuntRequest):
     if not hunt:
         return {"success": False, "error": "Unknown hunt."}
 
-    filters = dict(hunt.get("filters") or {})
+    filters: dict[str, Any] = dict(hunt.get("filters") or {})
     try:
         outcome = _execute_hunt(filters)
     except Exception as e:
@@ -257,8 +264,9 @@ def get_hunt_filters():
     severities and PIDs with counts — the same pattern used by /alerts/filters
     but scoped to the hunt workspace.
     """
-    from app.storage.sqlite_storage import sqlite_storage
     import sqlite3
+
+    from app.storage.sqlite_storage import sqlite_storage
 
     try:
         # Use the same connection pattern as all other storage methods
@@ -291,7 +299,9 @@ def get_hunt_filters():
                 "processes": processes,
                 "event_ids": event_ids,
                 "mitres": mitres,
-                "severities": severities if severities else [
+                "severities": severities
+                if severities
+                else [
                     {"value": "Critical", "count": 0},
                     {"value": "High", "count": 0},
                     {"value": "Medium", "count": 0},
@@ -303,8 +313,11 @@ def get_hunt_filters():
     except Exception as e:
         logger.error("Failed to load hunt filters: %s", e, exc_info=True)
         return {
-            "hosts": [], "users": [], "processes": [],
-            "event_ids": [], "mitres": [],
+            "hosts": [],
+            "users": [],
+            "processes": [],
+            "event_ids": [],
+            "mitres": [],
             "severities": [
                 {"value": "Critical", "count": 0},
                 {"value": "High", "count": 0},

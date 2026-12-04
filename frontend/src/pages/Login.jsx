@@ -11,6 +11,11 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState("");
+  const [mfaType, setMfaType] = useState("");
+  const [mfaOtp, setMfaOtp] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [mfaMessage, setMfaMessage] = useState("");
 
   const login = async () => {
     if (!email.trim() || !password.trim()) {
@@ -27,7 +32,13 @@ function Login() {
         password,
       });
 
-      if (response.data?.access_token) {
+      if (response.data?.mfa_required) {
+        setMfaChallenge(response.data.challenge_token || "");
+        setMfaType(response.data.mfa_type || "email");
+        setUseRecovery(false);
+        setMfaMessage(response.data.message || "Enter your administrator verification code.");
+        setPassword("");
+      } else if (response.data?.access_token) {
         localStorage.setItem("token", response.data.access_token);
         navigate("/");
       } else {
@@ -43,7 +54,35 @@ function Login() {
         return;
       }
 
-      setError(errorData?.error || "Invalid email or password.");
+      setError(errorData?.error || errorData?.detail || "Invalid email or password.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyMfa = async () => {
+    if (!mfaOtp.trim()) {
+      setError("Enter the verification code.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const endpoint = mfaType === "totp"
+        ? (useRecovery ? "/login/verify-totp-recovery" : "/login/verify-totp")
+        : "/login/verify-mfa";
+      const payload = useRecovery && mfaType === "totp"
+        ? { challenge_token: mfaChallenge, recovery_code: mfaOtp.trim() }
+        : { challenge_token: mfaChallenge, otp: mfaOtp.trim() };
+      const response = await api.post(endpoint, payload);
+      if (response.data?.access_token) {
+        localStorage.setItem("token", response.data.access_token);
+        navigate("/");
+      } else {
+        setError("Administrator verification failed.");
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || "Invalid or expired verification code.");
     } finally {
       setLoading(false);
     }
@@ -82,20 +121,21 @@ function Login() {
 
           <div className="mb-5">
             <h2 className="text-lg font-semibold text-slate-100">
-              Welcome back
+              {mfaChallenge ? (mfaType === "totp" ? "Authenticator verification" : "Administrator verification") : "Welcome back"}
             </h2>
             <p className="mt-1 text-sm leading-6 text-slate-400">
-              Sign in to access your security operations console.
+              {mfaChallenge ? mfaMessage : "Sign in to access your security operations console."}
             </p>
           </div>
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              login();
+              mfaChallenge ? verifyMfa() : login();
             }}
             className="space-y-4"
           >
+            <div className={mfaChallenge ? "hidden" : "space-y-4"}>
             <div>
               <label
                 htmlFor="login-email"
@@ -109,7 +149,7 @@ function Login() {
                 type="email"
                 autoComplete="email"
                 placeholder="Enter your email"
-                required
+                required={!mfaChallenge}
                 className="w-full rounded-lg border border-[#263957] bg-[#101b30] px-4 py-2.5 text-sm text-slate-100 outline-none transition duration-200 placeholder:text-slate-500 hover:border-[#3b5278] focus:border-blue-400/80 focus:ring-2 focus:ring-blue-500/20"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -139,7 +179,7 @@ function Login() {
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 placeholder="Enter your password"
-                required
+                required={!mfaChallenge}
                 className="w-full rounded-lg border border-[#263957] bg-[#101b30] px-4 py-2.5 text-sm text-slate-100 outline-none transition duration-200 placeholder:text-slate-500 hover:border-[#3b5278] focus:border-blue-400/80 focus:ring-2 focus:ring-blue-500/20"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -159,6 +199,40 @@ function Login() {
                 </button>
               </div>
             </div>
+            </div>
+
+            {mfaChallenge && (
+              <div>
+                <label htmlFor="admin-mfa-code" className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  {mfaType === "totp" ? (useRecovery ? "Recovery code" : "Authenticator code") : "Email verification code"}
+                </label>
+                <input
+                  id="admin-mfa-code"
+                  type="text"
+                  inputMode={mfaType === "totp" && !useRecovery ? "numeric" : "text"}
+                  autoComplete="one-time-code"
+                  maxLength={mfaType === "totp" && !useRecovery ? 6 : 17}
+                  required
+                  autoFocus
+                  value={mfaOtp}
+                  onChange={(event) => setMfaOtp(mfaType === "totp" && !useRecovery ? event.target.value.replace(/\D/g, "") : event.target.value.toUpperCase())}
+                  className="w-full rounded-lg border border-[#263957] bg-[#101b30] px-4 py-3 text-center text-lg tracking-[0.5em] text-slate-100 outline-none focus:border-blue-400/80"
+                  placeholder="000000"
+                />
+                {mfaType === "totp" && (
+                  <button
+                    type="button"
+                    onClick={() => { setUseRecovery((value) => !value); setMfaOtp(""); setError(""); }}
+                    className="mt-3 mr-4 text-xs text-blue-300 hover:text-white"
+                  >{useRecovery ? "Use authenticator code" : "Use a recovery code"}</button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { setMfaChallenge(""); setMfaType(""); setUseRecovery(false); setMfaOtp(""); setMfaMessage(""); setError(""); }}
+                  className="mt-3 text-xs text-blue-300 hover:text-white"
+                >Use a different account</button>
+              </div>
+            )}
 
             {error && (
               <div
@@ -180,7 +254,7 @@ function Login() {
                   Authenticating...
                 </>
               ) : (
-                "Sign In"
+                mfaChallenge ? "Verify and sign in" : "Sign In"
               )}
             </button>
           </form>

@@ -58,3 +58,31 @@ def require_admin(payload: dict = Depends(get_current_user)) -> dict:
             detail="Admin privileges required",
         )
     return payload
+
+
+ROLE_ALIASES = {
+    "analyst": "tier1_analyst",
+    "tier1": "tier1_analyst",
+    "tier2": "tier2_analyst",
+    "soc_manager": "soc_manager",
+    "read_only_auditor": "read_only_auditor",
+    "auditor": "read_only_auditor",
+    "admin": "admin",
+}
+
+
+def require_roles(*allowed_roles):
+    """Create a dependency that restricts an action to named SOC roles."""
+    allowed = {ROLE_ALIASES.get(role.lower(), role.lower()) for role in allowed_roles}
+
+    def dependency(payload: dict = Depends(get_current_user)) -> dict:
+        role = str(payload.get("role") or "").lower()
+        normalized = ROLE_ALIASES.get(role, role)
+        if normalized not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your SOC role does not allow this action.",
+            )
+        return payload
+
+    return dependency

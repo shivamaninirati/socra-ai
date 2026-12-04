@@ -20,19 +20,30 @@ Unknown/Informational against the registry.
 Run:  python test_event_registry.py
 """
 
-from app.registry.windows_event_registry import (
-    WINDOWS_EVENT_RULES,
-    get_event_rule,
-    enrich_log_payload,
-    SEVERITY_RANK,
-    SEVERITY_ORDER,
-)
-from app.severity.severity_engine import SeverityEngine
 from app.detection.windows_detection import WindowsDetection
+from app.registry.windows_event_registry import (
+    SEVERITY_RANK,
+    WINDOWS_EVENT_RULES,
+    enrich_log_payload,
+    get_event_rule,
+)
 from app.services.event_processor import EventProcessor
+from app.severity.severity_engine import SeverityEngine
 
-REQUIRED_IDS = ["4624", "4625", "4688", "4697", "4720", "4732",
-                "4768", "4769", "4776", "5140", "5156", "7045"]
+REQUIRED_IDS = [
+    "4624",
+    "4625",
+    "4688",
+    "4697",
+    "4720",
+    "4732",
+    "4768",
+    "4769",
+    "4776",
+    "5140",
+    "5156",
+    "7045",
+]
 
 # Expected canonical severities from the authoritative registry
 # (rules-first merge, matches stored telemetry where present).
@@ -81,7 +92,8 @@ def main():
             )
             check(
                 f"{eid} has name + detection + mitre",
-                bool(rule.get("name")) and bool(rule.get("detection"))
+                bool(rule.get("name"))
+                and bool(rule.get("detection"))
                 and bool(rule.get("mitre", {}).get("id")),
                 f"{rule.get('name')} | {rule.get('mitre', {}).get('id')}",
             )
@@ -175,8 +187,18 @@ def main():
     for key, rule in WINDOWS_EVENT_RULES.items():
         check(
             f"rule {key} has all fields",
-            all(k in rule for k in ("name", "cat", "detection", "severity",
-                                    "mitre", "description", "recommendation")),
+            all(
+                k in rule
+                for k in (
+                    "name",
+                    "cat",
+                    "detection",
+                    "severity",
+                    "mitre",
+                    "description",
+                    "recommendation",
+                )
+            ),
             rule.get("severity"),
         )
         check(

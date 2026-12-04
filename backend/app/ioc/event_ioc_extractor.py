@@ -4,33 +4,68 @@ Inspects structured fields, raw XML, EventData, and command lines to extract
 IOCs with evidence sources for analyst trust. Never fabricates IOCs.
 """
 
-import re
+import ipaddress
 import json
 import logging
-import xml.etree.ElementTree as ET
-import ipaddress
+import re
 
-from app.ioc.ip_extractor import IPExtractor
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
+
 from app.ioc.hash_extractor import HashExtractor
+from app.ioc.ip_extractor import IPExtractor
 
 logger = logging.getLogger(__name__)
 
 # Windows fields known to contain IP addresses
 _IP_FIELDS = {
-    "IpAddress", "SourceIp", "SourceIP", "DestinationIp", "DestinationIP",
-    "RemoteAddress", "LocalAddress", "ClientAddress", "ServerAddress",
-    "SourceNetworkAddress", "DestinationNetworkAddress", "NetworkAddress",
-    "RemoteHost", "ClientIP", "WorkstationAddress", "source_address",
+    "IpAddress",
+    "SourceIp",
+    "SourceIP",
+    "DestinationIp",
+    "DestinationIP",
+    "RemoteAddress",
+    "LocalAddress",
+    "ClientAddress",
+    "ServerAddress",
+    "SourceNetworkAddress",
+    "DestinationNetworkAddress",
+    "NetworkAddress",
+    "RemoteHost",
+    "ClientIP",
+    "WorkstationAddress",
+    "source_address",
 }
 
 # Windows fields known to contain user info
 _USER_FIELDS = {
-    "TargetUserName", "SubjectUserName", "AccountName",
+    "TargetUserName",
+    "SubjectUserName",
+    "AccountName",
 }
 
 # Noise values that are not real IOCs
-_NOISE_IPS = {"", "-", "None", "null", "MANI", "LOCALHOST", "localhost", "0.0.0.0", "255.255.255.255"}
-_NOISE_USERS = {"", "-", "None", "null", "SYSTEM", "ANONYMOUS LOGON", "LOCAL SERVICE", "NETWORK SERVICE"}
+_NOISE_IPS = {
+    "",
+    "-",
+    "None",
+    "null",
+    "MANI",
+    "LOCALHOST",
+    "localhost",
+    "0.0.0.0",
+    "255.255.255.255",
+}
+_NOISE_USERS = {
+    "",
+    "-",
+    "None",
+    "null",
+    "SYSTEM",
+    "ANONYMOUS LOGON",
+    "LOCAL SERVICE",
+    "NETWORK SERVICE",
+}
 _NOISE_HOSTS = {"", "-", "None", "null", "Unknown"}
 
 # Regex for domain extraction (simple but avoids noise)
@@ -88,10 +123,15 @@ def _is_noise_domain(domain):
     """Filter out XML namespace URLs, Windows schema URLs, process names, and noise domains."""
     domain = (domain or "").lower()
     noise = {
-        "example.com", "example.org", "example.net",
-        "schemas.microsoft.com", "www.w3.org", "schemas.openxmlformats.org",
-        "schemas.openxmlformats.org", "microsoft.com",
-        "localhost", "localdomain",
+        "example.com",
+        "example.org",
+        "example.net",
+        "schemas.microsoft.com",
+        "www.w3.org",
+        "schemas.openxmlformats.org",
+        "microsoft.com",
+        "localhost",
+        "localdomain",
     }
     if domain in noise:
         return True
@@ -101,17 +141,56 @@ def _is_noise_domain(domain):
     # Skip common Windows executables and process-like strings
     base = domain.split(".")[0]
     win_exes = {
-        "powershell", "cmd", "svchost", "explorer", "lsass", "csrss",
-        "services", "wininit", "winlogon", "smss", "conhost", "dismhost",
-        "taskhostw", "runtimebroker", "searchprotocolhost", "searchfilterhost",
-        "backgroundtaskhost", "dllhost", "gpupdate", "whoami", "net", "ipconfig",
-        "system", "null", "none", "nul", "com", "con", "prn", "aux",
+        "powershell",
+        "cmd",
+        "svchost",
+        "explorer",
+        "lsass",
+        "csrss",
+        "services",
+        "wininit",
+        "winlogon",
+        "smss",
+        "conhost",
+        "dismhost",
+        "taskhostw",
+        "runtimebroker",
+        "searchprotocolhost",
+        "searchfilterhost",
+        "backgroundtaskhost",
+        "dllhost",
+        "gpupdate",
+        "whoami",
+        "net",
+        "ipconfig",
+        "system",
+        "null",
+        "none",
+        "nul",
+        "com",
+        "con",
+        "prn",
+        "aux",
     }
     if base in win_exes:
         return True
     # Skip if TLD is too short or looks like an executable extension
     tld = domain.rsplit(".", 1)[-1] if "." in domain else ""
-    exe_tlds = {"exe", "dll", "sys", "drv", "ocx", "cpl", "msc", "scr", "bat", "cmd", "ps1", "vbs", "js"}
+    exe_tlds = {
+        "exe",
+        "dll",
+        "sys",
+        "drv",
+        "ocx",
+        "cpl",
+        "msc",
+        "scr",
+        "bat",
+        "cmd",
+        "ps1",
+        "vbs",
+        "js",
+    }
     if tld in exe_tlds:
         return True
     return False
@@ -140,7 +219,6 @@ class EventIOCExtractor:
         }
         """
         ev = event_data.get("event", {}) if isinstance(event_data, dict) else {}
-        det = event_data.get("detection", {}) if isinstance(event_data, dict) else {}
         raw_event = ev.get("raw", {}) if isinstance(ev.get("raw"), dict) else {}
 
         event_id = str(ev.get("event_id", "") or raw_event.get("EventID", ""))
@@ -165,14 +243,16 @@ class EventIOCExtractor:
             if not norm or norm in seen_ips or not _is_valid_ip(norm):
                 return
             seen_ips.add(norm)
-            ips.append({
-                "value": norm,
-                "type": "IPv4" if ":" not in norm else "IPv6",
-                "classification": _classify_ip(norm),
-                "role": role,
-                "field": field,
-                "source_event": source_event or evidence_tag,
-            })
+            ips.append(
+                {
+                    "value": norm,
+                    "type": "IPv4" if ":" not in norm else "IPv6",
+                    "classification": _classify_ip(norm),
+                    "role": role,
+                    "field": field,
+                    "source_event": source_event or evidence_tag,
+                }
+            )
 
         def _add_domain(value, field="", source_event=""):
             norm = (value or "").strip().lower().rstrip(".")
@@ -183,25 +263,30 @@ class EventIOCExtractor:
             if len(parts) == 4 and all(p.isdigit() for p in parts):
                 return
             seen_domains.add(norm)
-            domains.append({
-                "value": norm,
-                "field": field,
-                "source_event": source_event or evidence_tag,
-            })
+            domains.append(
+                {
+                    "value": norm,
+                    "field": field,
+                    "source_event": source_event or evidence_tag,
+                }
+            )
 
         def _add_url(value, field="", source_event=""):
             norm = (value or "").strip()
             if not norm or norm in seen_urls or len(norm) < 10:
                 return
             seen_urls.add(norm)
-            urls.append({
-                "value": norm,
-                "field": field,
-                "source_event": source_event or evidence_tag,
-            })
+            urls.append(
+                {
+                    "value": norm,
+                    "field": field,
+                    "source_event": source_event or evidence_tag,
+                }
+            )
             # Extract domain from URL too
             try:
                 from urllib.parse import urlparse
+
                 parsed = urlparse(norm)
                 if parsed.hostname:
                     _add_domain(parsed.hostname, field=field, source_event=source_event)
@@ -217,12 +302,14 @@ class EventIOCExtractor:
                 if not h_type:
                     return
             seen_hashes.add(norm)
-            hashes.append({
-                "value": norm,
-                "type": h_type,
-                "field": field,
-                "source_event": source_event or evidence_tag,
-            })
+            hashes.append(
+                {
+                    "value": norm,
+                    "type": h_type,
+                    "field": field,
+                    "source_event": source_event or evidence_tag,
+                }
+            )
 
         # ─── 1. Structured Fields ──────────────────────────────
         for field_name in _IP_FIELDS:
@@ -248,21 +335,35 @@ class EventIOCExtractor:
             val = ev.get(src_field, "")
             if val and isinstance(val, str):
                 for ip in self.ip_extractor.extract(val):
-                    _add_ip(ip, role="Source IP" if src_field == "source_address" else "IP Address",
-                            field=src_field, source_event=evidence_tag)
+                    _add_ip(
+                        ip,
+                        role="Source IP" if src_field == "source_address" else "IP Address",
+                        field=src_field,
+                        source_event=evidence_tag,
+                    )
 
         # Command line inspection
         cmd_line = ev.get("command_line") or raw_event.get("CommandLine", "")
         if cmd_line and isinstance(cmd_line, str):
             for ip in self.ip_extractor.extract(cmd_line):
-                _add_ip(ip, role="Command Line IP", field="CommandLine", source_event=evidence_tag)
+                _add_ip(
+                    ip,
+                    role="Command Line IP",
+                    field="CommandLine",
+                    source_event=evidence_tag,
+                )
             for url in _URL_RE.findall(cmd_line):
                 _add_url(url, field="CommandLine", source_event=evidence_tag)
             for domain in _DOMAIN_RE.findall(cmd_line):
                 _add_domain(domain, field="CommandLine", source_event=evidence_tag)
             for h in self.hash_extractor.extract(cmd_line):
                 if isinstance(h, dict):
-                    _add_hash(h.get("value", ""), h.get("type", ""), field="CommandLine", source_event=evidence_tag)
+                    _add_hash(
+                        h.get("value", ""),
+                        h.get("type", ""),
+                        field="CommandLine",
+                        source_event=evidence_tag,
+                    )
                 else:
                     _add_hash(h, field="CommandLine", source_event=evidence_tag)
 
@@ -299,8 +400,18 @@ class EventIOCExtractor:
 
                 field_lower = field_name.lower()
                 # IP fields in EventData
-                if any(ip_key in field_lower for ip_key in ("ipaddress", "sourceip", "destinationip",
-                    "remoteaddress", "localaddress", "clientaddress", "serveraddress")):
+                if any(
+                    ip_key in field_lower
+                    for ip_key in (
+                        "ipaddress",
+                        "sourceip",
+                        "destinationip",
+                        "remoteaddress",
+                        "localaddress",
+                        "clientaddress",
+                        "serveraddress",
+                    )
+                ):
                     role = "IP Address"
                     if "source" in field_lower:
                         role = "Source IP"
@@ -309,10 +420,23 @@ class EventIOCExtractor:
                     elif "remote" in field_lower:
                         role = "Remote IP"
                     for ip in self.ip_extractor.extract(field_value):
-                        _add_ip(ip, role=role, field=f"EventData.{field_name}", source_event=evidence_tag)
+                        _add_ip(
+                            ip,
+                            role=role,
+                            field=f"EventData.{field_name}",
+                            source_event=evidence_tag,
+                        )
 
                 # User fields in EventData
-                if any(u_key in field_lower for u_key in ("username", "accountname", "targetusername", "subjectusername")):
+                if any(
+                    u_key in field_lower
+                    for u_key in (
+                        "username",
+                        "accountname",
+                        "targetusername",
+                        "subjectusername",
+                    )
+                ):
                     if field_value.strip() not in _NOISE_USERS:
                         users.add(field_value.strip())
 
@@ -320,15 +444,24 @@ class EventIOCExtractor:
                 if any(h_key in field_lower for h_key in ("hash", "sha", "md5")):
                     for h in self.hash_extractor.extract(field_value):
                         if isinstance(h, dict):
-                            _add_hash(h.get("value", ""), h.get("type", ""), field=f"EventData.{field_name}", source_event=evidence_tag)
+                            _add_hash(
+                                h.get("value", ""),
+                                h.get("type", ""),
+                                field=f"EventData.{field_name}",
+                                source_event=evidence_tag,
+                            )
                         else:
-                            _add_hash(h, field=f"EventData.{field_name}", source_event=evidence_tag)
+                            _add_hash(
+                                h,
+                                field=f"EventData.{field_name}",
+                                source_event=evidence_tag,
+                            )
 
         # ─── 3. Raw XML string inspection ──────────────────────
         raw_xml = raw_event.get("raw_xml") or raw_event.get("Xml", "")
         if raw_xml and isinstance(raw_xml, str) and len(raw_xml) > 10:
             try:
-                cleaned = re.sub(r'xmlns[^"]*"[^"]*"', '', raw_xml)
+                cleaned = re.sub(r'xmlns[^"]*"[^"]*"', "", raw_xml)
                 root = ET.fromstring(cleaned)
                 for data_elem in root.iter("Data"):
                     name = data_elem.get("Name", "")
@@ -336,28 +469,48 @@ class EventIOCExtractor:
                     if not value or value in ("-", "None", "", "MANI"):
                         continue
                     name_lower = name.lower()
-                    if any(ip_key in name_lower for ip_key in ("ipaddress", "sourceip", "destinationip",
-                        "remoteaddress", "localaddress", "clientaddress", "serveraddress")):
+                    if any(
+                        ip_key in name_lower
+                        for ip_key in (
+                            "ipaddress",
+                            "sourceip",
+                            "destinationip",
+                            "remoteaddress",
+                            "localaddress",
+                            "clientaddress",
+                            "serveraddress",
+                        )
+                    ):
                         role = "IP Address"
                         if "source" in name_lower:
                             role = "Source IP"
                         elif "destination" in name_lower:
                             role = "Destination IP"
                         for ip in self.ip_extractor.extract(value):
-                            _add_ip(ip, role=role, field=f"XML.{name}", source_event=evidence_tag)
+                            _add_ip(
+                                ip,
+                                role=role,
+                                field=f"XML.{name}",
+                                source_event=evidence_tag,
+                            )
                     if any(u_key in name_lower for u_key in ("username", "accountname")):
                         if value not in _NOISE_USERS:
                             users.add(value)
                     if any(h_key in name_lower for h_key in ("hash", "sha", "md5")):
                         for h in self.hash_extractor.extract(value):
                             if isinstance(h, dict):
-                                _add_hash(h.get("value", ""), h.get("type", ""), field=f"XML.{name}", source_event=evidence_tag)
+                                _add_hash(
+                                    h.get("value", ""),
+                                    h.get("type", ""),
+                                    field=f"XML.{name}",
+                                    source_event=evidence_tag,
+                                )
                             else:
                                 _add_hash(h, field=f"XML.{name}", source_event=evidence_tag)
                     if "url" in name_lower:
                         for url in _URL_RE.findall(value):
                             _add_url(url, field=f"XML.{name}", source_event=evidence_tag)
-            except ET.ParseError:
+            except (ET.ParseError, DefusedXmlException):
                 pass
             except Exception:
                 pass
@@ -367,7 +520,12 @@ class EventIOCExtractor:
         if raw_text:
             if not seen_ips:
                 for ip in self.ip_extractor.extract(raw_text):
-                    _add_ip(ip, role="Raw Event", field="raw_event", source_event=evidence_tag)
+                    _add_ip(
+                        ip,
+                        role="Raw Event",
+                        field="raw_event",
+                        source_event=evidence_tag,
+                    )
             if not seen_urls:
                 for url in _URL_RE.findall(raw_text):
                     _add_url(url, field="raw_event", source_event=evidence_tag)
@@ -382,8 +540,14 @@ class EventIOCExtractor:
             "event_id": event_id,
             "host": host,
             "checked_fields": [
-                "IP addresses", "Domains", "URLs", "File hashes",
-                "Command line", "EventData", "Raw XML", "User fields",
+                "IP addresses",
+                "Domains",
+                "URLs",
+                "File hashes",
+                "Command line",
+                "EventData",
+                "Raw XML",
+                "User fields",
             ],
         }
 

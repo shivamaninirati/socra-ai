@@ -1,4 +1,3 @@
-
 from app.analytics.analytics_engine import analytics_engine
 
 try:
@@ -9,4 +8,5 @@ try:
 except Exception as e:
     print(f"ERROR in analytics engine: {e}")
     import traceback
+
     traceback.print_exc()

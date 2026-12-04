@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Save, Trash2, Star, Clock } from "lucide-react";
+import { Trash2, Star } from "lucide-react";
 import api from "../services/api";
 
 function SavedSearches({ onSelect, onDelete }) {
@@ -15,16 +15,11 @@ function SavedSearches({ onSelect, onDelete }) {
     }
   }, []);
 
-  useEffect(() => { loadSearches(); }, [loadSearches]);
-
-  const handleSave = async (query, name) => {
-    try {
-      await api.post("/search/saved", { query, name });
-      loadSearches();
-    } catch {
-      // non-critical
-    }
-  };
+  useEffect(() => {
+    // Intentional initial data synchronization from the API.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadSearches();
+  }, [loadSearches]);
 
   const handleDelete = async (id) => {
     try {

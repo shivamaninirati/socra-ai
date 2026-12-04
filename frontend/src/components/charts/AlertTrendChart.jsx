@@ -1,4 +1,3 @@
-import React from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -13,7 +12,7 @@ import { Activity } from "lucide-react";
 import { severityLegendSorter } from "../../constants/security";
 
 function AlertTrendChart({ logs = [], analytics = null }) {
-  let chartData = [];
+  let chartData;
 
   // 1. PIPELINE A: IF API DATA EXISTS (analytics.events_per_hour)
   if (analytics?.events_per_hour && typeof analytics.events_per_hour === "object") {
@@ -148,6 +147,8 @@ function AlertTrendChart({ logs = [], analytics = null }) {
               <CartesianGrid stroke="#1e293b" strokeOpacity={0.25} strokeDasharray="4 4" vertical={false} />
               <XAxis dataKey="time" stroke="#475569" tick={{ fontSize: 9, fontFamily: "monospace", fontWeight: 600 }} tickLine={false} axisLine={false} dy={6} />
               <YAxis stroke="#475569" tick={{ fontSize: 9, fontFamily: "monospace", fontWeight: 600 }} tickLine={false} axisLine={false} dx={-4} />
+              {/* Tooltip renderer is stateless and has no internal hook state. */}
+              {/* eslint-disable-next-line react-hooks/static-components */}
               <Tooltip content={<CustomTooltip />} />
               
               <Legend 

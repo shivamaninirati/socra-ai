@@ -19,7 +19,7 @@ function resolveWsBase() {
 
   const apiBase = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
   try {
-    const url = new URL(apiBase);
+    const url = new URL(apiBase, window.location.origin);
     const scheme = url.protocol === "https:" ? "wss:" : "ws:";
     return `${scheme}//${url.host}`;
   } catch {

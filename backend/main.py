@@ -1,59 +1,56 @@
+import asyncio
+import secrets
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
-from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.openapi.utils import get_openapi
 
-import asyncio
-import base64
-import hashlib
-import re
-from contextlib import asynccontextmanager
-from pathlib import Path
-
-from app.auth.dependencies import get_current_user, require_admin
-
-from app.core.exceptions import (
-    SocraError,
-    socra_exception_handler,
-    global_exception_handler,
-    not_found_handler,
-)
-
-from app.services.splunk_service import SplunkService
-from app.timeline.timeline_engine import TimelineEngine
-from app.reports.report_generator import ReportGenerator
 from app.ai.ai_engine import AIEngine
-
+from app.auth.dependencies import get_current_user, require_admin
 from app.collector.collector_service import collector
 from app.collector.single_instance import external_collector_running
-from app.services.live_forwarder import live_forwarder_loop
-
-from app.routes.logs import router as logs_router
-from app.routes.timeline import router as timeline_router
-from app.routes.reports import router as reports_router
+from app.core.config import settings
+from app.core.exceptions import (
+    SocraError,
+    global_exception_handler,
+    not_found_handler,
+    socra_exception_handler,
+)
+from app.reports.report_generator import ReportGenerator
 from app.routes.ai import router as ai_router
+from app.routes.alerts import router as alerts_router
+from app.routes.analytics import router as analytics_router
 from app.routes.auth import router as auth_router
+from app.routes.cases import router as cases_router
+from app.routes.enterprise import router as enterprise_router
+from app.routes.investigations import router as investigations_router
+from app.routes.live_soc import router as live_soc_router
+from app.routes.logs import router as logs_router
+from app.routes.notifications import router as notifications_router
+from app.routes.reports import router as reports_router
+from app.routes.search import router as search_router
+from app.routes.settings import router as settings_router
 from app.routes.threat_hunting import router as hunt_router
 from app.routes.threat_intelligence import router as threat_router
-from app.routes.live_soc import router as live_soc_router
-from app.routes.analytics import router as analytics_router
-from app.routes.enterprise import router as enterprise_router
-from app.routes.cases import router as cases_router
-from app.routes.alerts import router as alerts_router
-from app.routes.investigations import router as investigations_router
-from app.routes.settings import router as settings_router
-from app.routes.search import router as search_router
-from app.routes.notifications import router as notifications_router
-
-from app.core.config import settings
+from app.routes.timeline import router as timeline_router
+from app.services.live_forwarder import live_forwarder_loop
+from app.services.splunk_service import SplunkService
+from app.timeline.timeline_engine import TimelineEngine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.APP_ENV == "test":
+        yield
+        return
 
     # Task 14 — persistent standalone collector. If a standalone collector
     # process is already running (Windows service / scheduled task / manual
@@ -99,13 +96,12 @@ app = FastAPI(
     redoc_url=None,
 )
 
-# ══════════════════════════════════════════════════════════
-# Self-hosted Swagger UI (CSP-safe /docs)
+# ═════════════════════════════════════════════════════════════════════════════════
+# Self-hosted Swagger UI (CSP-safe /docs) with nonce-based CSP
 #
 # swagger-ui-dist assets are vendored into static/swagger-ui/ so /docs works
-# without cdn.jsdelivr.net or fastapi.tiangolo.com and the global CSP stays
-# strict. Only same-origin assets are used, plus a SHA-256 hash of Swagger's
-# inline init script (no 'unsafe-inline', no 'unsafe-eval', no external CDNs).
+# without cdn.jsdelivr.net or fastapi.tiangolo.com. We use a per-request nonce
+# for the inline init script instead of pre-computed hashes.
 # ══════════════════════════════════════════════════════════
 
 SWAGGER_ASSETS_URL = "/swagger-ui-assets"
@@ -116,9 +112,8 @@ SWAGGER_CSS_URL = f"{SWAGGER_ASSETS_URL}/swagger-ui.css"
 SWAGGER_FAVICON_URL = f"{SWAGGER_ASSETS_URL}/favicon-32x32.png"
 
 
-# Single source of truth for the /docs page and the CSP hash computation so
-# the two can never drift apart (the hash must match the served HTML exactly).
 def swagger_ui_kwargs() -> dict:
+    """Return Swagger UI kwargs."""
     return {
         "openapi_url": "/openapi.json",
         "title": "SOCRA AI - API Documentation",
@@ -128,35 +123,29 @@ def swagger_ui_kwargs() -> dict:
     }
 
 
-# FastAPI's get_swagger_ui_html() emits an inline init script that would be
-# blocked by script-src 'self'. Instead of weakening the policy with
-# 'unsafe-inline', hash the exact inline script and allow only that hash
-# on the /docs page.
-_INLINE_SCRIPT_RE = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.DOTALL)
+# Narrowly scoped CSP for /docs only: same-origin assets plus a per-request
+# nonce for the inline init script. No external CDNs, no 'unsafe-inline' for
+# scripts, no 'unsafe-eval'.
+def swagger_docs_csp(nonce: str) -> str:
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' 'nonce-{nonce}'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' ws: wss:; "
+        "object-src 'none'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'"
+    )
 
 
-def _swagger_inline_script_sources() -> str:
-    sources = []
-    html = get_swagger_ui_html(**swagger_ui_kwargs()).body.decode("utf-8")
-    for match in _INLINE_SCRIPT_RE.finditer(html):
-        digest = hashlib.sha256(match.group(1).encode("utf-8")).digest()
-        sources.append(f"'sha256-{base64.b64encode(digest).decode('ascii')}'")
-    return " ".join(sources)
+def _inject_nonce_into_swagger_html(html: str, nonce: str) -> str:
+    """Inject nonce into the inline script tag of Swagger UI HTML."""
+    # The inline script looks like: <script>window.onload = function() { ... }</script>
+    # We need to add nonce attribute to it
+    return html.replace("<script>", f'<script nonce="{nonce}">', 1)
 
-
-# Narrowly scoped policy for /docs only: same-origin assets plus the exact
-# hashed inline script. The main application CSP below stays unchanged.
-SWAGGER_DOCS_CSP = (
-    "default-src 'self'; "
-    "script-src 'self' " + _swagger_inline_script_sources() + "; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; "
-    "font-src 'self' data:; "
-    "connect-src 'self' ws: wss:; "
-    "object-src 'none'; "
-    "frame-ancestors 'none'; "
-    "base-uri 'self'"
-)
 
 # CORS origins are environment-driven (CORS_ORIGINS, comma-separated) so a
 # production host can be allowed without editing source code. Local dev
@@ -192,16 +181,17 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response: StarletteResponse = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault(
-            "Referrer-Policy", "strict-origin-when-cross-origin"
-        )
-        
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+
         # Apply strict CSP for main application, narrow exception for Swagger docs
         if request.url.path.startswith("/docs") or request.url.path == "/openapi.json":
-            # Swagger-specific narrow CSP - allows only same-origin assets plus
-            # the exact hashed inline init script. No external CDNs, no
-            # 'unsafe-inline' for scripts, no 'unsafe-eval'.
-            response.headers.setdefault("Content-Security-Policy", SWAGGER_DOCS_CSP)
+            # Swagger-specific narrow CSP - uses per-request nonce for inline script
+            nonce = secrets.token_urlsafe(16)
+            response.headers.setdefault("Content-Security-Policy", swagger_docs_csp(nonce))
+            # Also inject nonce into the Swagger HTML response body
+            if request.url.path.startswith("/docs"):
+                # We'll handle nonce injection in the custom endpoint instead
+                pass
         else:
             # Main application strict CSP remains unchanged
             response.headers.setdefault(
@@ -230,7 +220,7 @@ app.mount(
     name="swagger-ui-assets",
 )
 
-# ══════════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════════
 # Global Exception Handlers
 # ══════════════════════════════════════════════════════════
 
@@ -246,38 +236,29 @@ ai = AIEngine()
 
 @app.get("/")
 def home():
-    return {
-        "message": "Welcome to SOCRA AI 🚀"
-    }
+    return {"message": "Welcome to SOCRA AI 🚀"}
 
 
 @app.get("/health")
 def health():
-    return {
-        "status": "Healthy"
-    }
+    return {"status": "Healthy"}
 
 
 @app.get("/splunk/test", dependencies=[Depends(require_admin)])
 def test_splunk():
 
     try:
-
         service = splunk.connect()
 
         return {
             "status": "Connected",
             "username": service.username,
             "version": service.info["version"],
-            "server_name": service.info["serverName"]
+            "server_name": service.info["serverName"],
         }
 
     except Exception as e:
-
-        return {
-            "status": "Failed",
-            "error": str(e)
-        }
+        return {"status": "Failed", "error": str(e)}
 
 
 @app.get("/ai/investigate", dependencies=[Depends(get_current_user)])
@@ -319,8 +300,15 @@ app.include_router(notifications_router)
 
 # Custom Swagger UI with CSP-aware implementation (self-hosted assets)
 @app.get("/docs", include_in_schema=False)
-async def custom_swagger_ui_html():
-    return get_swagger_ui_html(**swagger_ui_kwargs())
+async def custom_swagger_ui_html(request: StarletteRequest):
+    nonce = secrets.token_urlsafe(16)
+    html = get_swagger_ui_html(**swagger_ui_kwargs())
+    html_content = html.body.decode("utf-8")
+    html_with_nonce = _inject_nonce_into_swagger_html(html_content, nonce)
+    return HTMLResponse(
+        content=html_with_nonce,
+        headers={"Content-Security-Policy": swagger_docs_csp(nonce)},
+    )
 
 
 @app.get("/openapi.json", include_in_schema=False)
@@ -335,4 +323,5 @@ async def get_openapi_schema():
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="127.0.0.1", port=8000)

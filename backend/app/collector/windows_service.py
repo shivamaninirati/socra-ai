@@ -21,16 +21,20 @@ import os
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+import importlib
+
+_IMPORT_ERROR: ImportError | None
 try:
-    import servicemanager
-    import win32event
-    import win32service
-    import win32serviceutil
+    servicemanager: Any = importlib.import_module("servicemanager")
+    win32event: Any = importlib.import_module("win32event")
+    win32service: Any = importlib.import_module("win32service")
+    win32serviceutil: Any = importlib.import_module("win32serviceutil")
 except ImportError as exc:  # pragma: no cover - non-Windows / missing pywin32
     servicemanager = None
     win32event = None
@@ -40,7 +44,7 @@ except ImportError as exc:  # pragma: no cover - non-Windows / missing pywin32
 else:
     _IMPORT_ERROR = None
 
-from app.collector.standalone import run_standalone  # noqa: E402
+from app.collector.standalone import run_standalone
 
 
 class SocraAICollectorService(win32serviceutil.ServiceFramework):
@@ -80,9 +84,7 @@ class SocraAICollectorService(win32serviceutil.ServiceFramework):
             run_standalone(stop_event=self._stop_event)
         except Exception as exc:
             if servicemanager is not None:
-                servicemanager.LogErrorMsg(
-                    f"SOCRA AI collector service failed: {exc}"
-                )
+                servicemanager.LogErrorMsg(f"SOCRA AI collector service failed: {exc}")
             raise
         finally:
             self._stop_event.set()
@@ -91,8 +93,7 @@ class SocraAICollectorService(win32serviceutil.ServiceFramework):
 def _main(argv=None):
     if _IMPORT_ERROR is not None:
         print(
-            "win32 modules are unavailable - cannot manage the Windows "
-            f"service. ({_IMPORT_ERROR})"
+            f"win32 modules are unavailable - cannot manage the Windows service. ({_IMPORT_ERROR})"
         )
         return 1
     # Ensure a stable working directory for the service process.

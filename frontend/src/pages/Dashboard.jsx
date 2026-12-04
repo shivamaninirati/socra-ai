@@ -1,6 +1,4 @@
-
-import { useEffect, useState, useMemo } from "react";
-import { motion } from "motion/react";
+import { useState, useMemo } from "react";
 
 import { useLiveSOC } from "../context/LiveSOCContext";
 import StatCard from "../components/StatCard";
@@ -161,9 +159,7 @@ const buildTodayDashboardAnalytics = (todayLogs = [], analytics = null) => {
   };
 };
 
-function Dashboard({
-  globalSearchQuery = { tokens: {}, keywords: [], raw: "" },
-}) {
+function Dashboard() {
   const {
     analytics: contextAnalytics,
     connected,
@@ -171,17 +167,16 @@ function Dashboard({
     analyticsLoading: contextLoading,
   } = useLiveSOC();
 
-  const [lastUpdated, setLastUpdated] = useState(null);
   const [selectedLog, setSelectedLog] = useState(null);
+  const lastUpdated = contextAnalytics?.updated_at
+    ? new Date(contextAnalytics.updated_at)
+    : null;
 
-  useEffect(() => {
-    if (contextAnalytics) {
-      setLastUpdated(new Date());
-    }
-  }, [contextAnalytics]);
-
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+  const todayStart = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
 
   const todayLogs = useMemo(() => {
     const alerts = contextAnalytics?.recentAlerts || [];
@@ -191,7 +186,7 @@ function Dashboard({
       const time = parseEventTime(log);
       return time && time.getTime() >= startMs;
     });
-  }, [contextAnalytics?.recentAlerts]);
+  }, [contextAnalytics?.recentAlerts, todayStart]);
 
   const derivedAnalytics = useMemo(() => {
     const useContextAnalytics = contextAnalytics && !contextLoading;
@@ -274,23 +269,8 @@ function Dashboard({
     border = "border-orange-500/20";
   }
 
-  const cardVariants = {
-    hidden: { opacity: 0, y: 10 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: { duration: 0.3, ease: "easeOut" },
-    },
-  };
-
   return (
-    <motion.div
-      className="space-y-6 select-none"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
-    >
-      {/* Dashboard header */}
+    <div className="space-y-6 select-none">
       <div className="flex justify-between items-center bg-slate-900/10 p-2 rounded-xl border border-slate-900/40">
         <PageHeader
           title="Dashboard"
@@ -326,71 +306,34 @@ function Dashboard({
         </div>
       </div>
 
-      {/* Metric cards */}
-      <motion.div
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
-        initial="hidden"
-        animate="visible"
-        transition={{ staggerChildren: 0.08 }}
-      >
-        <motion.div
-          variants={cardVariants}
-          whileHover={{ y: -3 }}
-          transition={{ duration: 0.2 }}
-        >
-          <StatCard
-            title="Total Events (Today)"
-            value={contextLoading ? "Loading..." : totalEventsCount}
-            color="#06b6d4"
-          />
-        </motion.div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          title="Total Events (Today)"
+          value={contextLoading ? "Loading..." : totalEventsCount}
+          color="#06b6d4"
+        />
 
-        <motion.div
-          variants={cardVariants}
-          whileHover={{ y: -3 }}
-          transition={{ duration: 0.2 }}
-        >
-          <StatCard
-            title="High Severity (Today)"
-            value={contextLoading ? "Loading..." : highSeverityCount}
-            color="#f97316"
-          />
-        </motion.div>
+        <StatCard
+          title="High Severity (Today)"
+          value={contextLoading ? "Loading..." : highSeverityCount}
+          color="#f97316"
+        />
 
-        <motion.div
-          variants={cardVariants}
-          whileHover={{ y: -3 }}
-          transition={{ duration: 0.2 }}
-        >
-          <StatCard
-            title="Windows Hosts (Today)"
-            value={contextLoading ? "Loading..." : windowsHostsCount}
-            color="#22c55e"
-          />
-        </motion.div>
+        <StatCard
+          title="Windows Hosts (Today)"
+          value={contextLoading ? "Loading..." : windowsHostsCount}
+          color="#22c55e"
+        />
 
-        <motion.div
-          variants={cardVariants}
-          whileHover={{ y: -3 }}
-          transition={{ duration: 0.2 }}
-        >
-          <StatCard
-            title="Events / Sec (Live)"
-            value={contextLoading ? "Loading..." : eventsPerSecCount}
-            color="#3b82f6"
-          />
-        </motion.div>
-      </motion.div>
+        <StatCard
+          title="Events / Sec (Live)"
+          value={contextLoading ? "Loading..." : eventsPerSecCount}
+          color="#3b82f6"
+        />
+      </div>
 
-      {/* Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <motion.div
-          className="xl:col-span-8 bg-slate-900/20 border border-slate-800 rounded-xl p-4 min-h-[350px] flex items-center justify-center"
-          variants={cardVariants}
-          initial="hidden"
-          animate="visible"
-          whileHover={{ y: -2 }}
-        >
+        <div className="xl:col-span-8 bg-slate-900/20 border border-slate-800 rounded-xl p-4 min-h-[350px] flex items-center justify-center">
           {isEmpty ? (
             <p className="text-slate-400 text-lg">
               No events collected today
@@ -401,15 +344,9 @@ function Dashboard({
               analytics={derivedAnalytics}
             />
           )}
-        </motion.div>
+        </div>
 
-        <motion.div
-          className="xl:col-span-4 bg-slate-900/20 border border-slate-800 rounded-xl p-4 min-h-[350px] flex items-center justify-center"
-          variants={cardVariants}
-          initial="hidden"
-          animate="visible"
-          whileHover={{ y: -2 }}
-        >
+        <div className="xl:col-span-4 bg-slate-900/20 border border-slate-800 rounded-xl p-4 min-h-[350px] flex items-center justify-center">
           {isEmpty ? (
             <p className="text-slate-400 text-lg">
               No events collected today
@@ -420,32 +357,19 @@ function Dashboard({
               analytics={derivedAnalytics}
             />
           )}
-        </motion.div>
+        </div>
       </div>
 
-      {/* Top hosts and collector status */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <motion.div
-          className="bg-slate-900/20 border border-slate-800 rounded-xl p-4 flex items-center justify-center min-h-[200px]"
-          variants={cardVariants}
-          initial="hidden"
-          animate="visible"
-          whileHover={{ y: -2 }}
-        >
+        <div className="bg-slate-900/20 border border-slate-800 rounded-xl p-4 flex items-center justify-center min-h-[200px]">
           {isEmpty ? (
             <p className="text-slate-400">No data available</p>
           ) : (
             <TopHostsCard analytics={derivedAnalytics} />
           )}
-        </motion.div>
+        </div>
 
-        <motion.div
-          className="bg-slate-900/20 border border-slate-800 rounded-xl p-4 flex items-center justify-center min-h-[200px]"
-          variants={cardVariants}
-          initial="hidden"
-          animate="visible"
-          whileHover={{ y: -2 }}
-        >
+        <div className="bg-slate-900/20 border border-slate-800 rounded-xl p-4 flex items-center justify-center min-h-[200px]">
           {isEmpty ? (
             <p className="text-slate-400">No data available</p>
           ) : (
@@ -455,16 +379,10 @@ function Dashboard({
               connectionState={connectionState}
             />
           )}
-        </motion.div>
+        </div>
       </div>
 
-      {/* Recent critical alerts */}
-      <motion.div
-        className="bg-slate-900/20 border border-slate-800 rounded-xl p-4"
-        variants={cardVariants}
-        initial="hidden"
-        animate="visible"
-      >
+      <div className="bg-slate-900/20 border border-slate-800 rounded-xl p-4">
         <div className="flex items-center justify-between mb-4 border-b border-slate-800/60 pb-3">
           <h3 className="text-xs font-bold uppercase text-slate-400 tracking-[0.2em]">
             Recent Critical Alerts (Today Window)
@@ -487,13 +405,13 @@ function Dashboard({
             onInvestigate={setSelectedLog}
           />
         )}
-      </motion.div>
+      </div>
 
       <EventDetailsDrawer
         log={selectedLog}
         onClose={() => setSelectedLog(null)}
       />
-    </motion.div>
+    </div>
   );
 }
 

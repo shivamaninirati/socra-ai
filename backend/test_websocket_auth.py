@@ -23,11 +23,12 @@ Covers (as required by the task):
 7. Existing WebSocket functionality still works: system handshake frame,
    heartbeat, and server broadcast to a connected client.
 """
+
 import contextlib
 import io
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt
 from starlette.websockets import WebSocketDisconnect
@@ -51,7 +52,8 @@ def make_token(role="analyst", exp_minutes=5):
     payload = {
         "sub": role,
         "role": role,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=exp_minutes),
+        "exp": datetime.now(UTC) + timedelta(minutes=exp_minutes),
+        "jti": "test-token-" + role,
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
@@ -126,40 +128,60 @@ def capture_logs():
 # 1. Ticket endpoint authentication
 # ---------------------------------------------------------------------------
 
+
 def test_ticket_endpoint(client):
     resp = client.post("/live/ws-ticket")
-    record("POST /live/ws-ticket rejects unauthenticated calls",
-           resp.status_code == 401, f"status={resp.status_code}")
+    record(
+        "POST /live/ws-ticket rejects unauthenticated calls",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     resp = client.post("/live/ws-ticket", headers=auth_header("not-a-jwt"))
-    record("POST /live/ws-ticket rejects a garbage token",
-           resp.status_code == 401, f"status={resp.status_code}")
+    record(
+        "POST /live/ws-ticket rejects a garbage token",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     expired = make_token(exp_minutes=-5)
     resp = client.post("/live/ws-ticket", headers=auth_header(expired))
-    record("POST /live/ws-ticket rejects an expired JWT",
-           resp.status_code == 401, f"status={resp.status_code}")
+    record(
+        "POST /live/ws-ticket rejects an expired JWT",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     admin_token = make_token("admin")
     resp = issue_ticket(client, admin_token)
     body = resp.json() if resp.status_code == 200 else {}
     ticket = body.get("ticket", "")
-    record("POST /live/ws-ticket issues a ticket to an authenticated admin",
-           resp.status_code == 200 and bool(ticket),
-           f"status={resp.status_code}")
-    record("Ticket response never contains the JWT",
-           bool(ticket) and admin_token not in resp.text and "access_token" not in body)
-    record("Ticket expires quickly (<= 60s)",
-           bool(body.get("expires_in")) and body.get("expires_in", 999) <= 60,
-           f"expires_in={body.get('expires_in')}")
-    record("Ticket is a random opaque value (not the JWT)",
-           bool(ticket) and ticket != admin_token)
+    record(
+        "POST /live/ws-ticket issues a ticket to an authenticated admin",
+        resp.status_code == 200 and bool(ticket),
+        f"status={resp.status_code}",
+    )
+    record(
+        "Ticket response never contains the JWT",
+        bool(ticket) and admin_token not in resp.text and "access_token" not in body,
+    )
+    record(
+        "Ticket expires quickly (<= 60s)",
+        bool(body.get("expires_in")) and body.get("expires_in", 999) <= 60,
+        f"expires_in={body.get('expires_in')}",
+    )
+    record(
+        "Ticket is a random opaque value (not the JWT)",
+        bool(ticket) and ticket != admin_token,
+    )
 
     analyst_token = make_token("analyst")
     resp = issue_ticket(client, analyst_token)
-    record("POST /live/ws-ticket issues a ticket to an authenticated analyst",
-           resp.status_code == 200 and bool(resp.json().get("ticket")),
-           f"status={resp.status_code}")
+    record(
+        "POST /live/ws-ticket issues a ticket to an authenticated analyst",
+        resp.status_code == 200 and bool(resp.json().get("ticket")),
+        f"status={resp.status_code}",
+    )
 
     return ticket
 
@@ -167,6 +189,7 @@ def test_ticket_endpoint(client):
 # ---------------------------------------------------------------------------
 # 2. WebSocket handshake: valid ticket succeeds, everything else rejected
 # ---------------------------------------------------------------------------
+
 
 def test_ws_handshake(client, admin_token):
     # --- Valid ticket succeeds -------------------------------------------
@@ -178,14 +201,20 @@ def test_ws_handshake(client, admin_token):
         headers={"Origin": "http://localhost:5173"},
     )
     accepted = status == "accepted"
-    record("Valid ticket: WebSocket handshake accepted", accepted, f"status={status} detail={session if not accepted else ''}")
+    record(
+        "Valid ticket: WebSocket handshake accepted",
+        accepted,
+        f"status={status} detail={session if not accepted else ''}",
+    )
     if not accepted:
         return
 
     # Never echo the ticket (or any credential) back as accepted subprotocol.
-    record("Server never echoes the ticket as the accepted subprotocol",
-           session.accepted_subprotocol not in (ticket, admin_token),
-           f"accepted_subprotocol={session.accepted_subprotocol!r}")
+    record(
+        "Server never echoes the ticket as the accepted subprotocol",
+        session.accepted_subprotocol not in (ticket, admin_token),
+        f"accepted_subprotocol={session.accepted_subprotocol!r}",
+    )
 
     # Existing functionality: system handshake frame with current_seq.
     try:
@@ -201,6 +230,7 @@ def test_ws_handshake(client, admin_token):
         session.send_text("heartbeat")
         probe = {"type": "system", "message": "broadcast-probe"}
         from app.services.live_soc_service import live_soc
+
         session.portal.call(live_soc.broadcast, probe)
         # Periodic dashboard_stats frames may be queued ahead of the probe —
         # drain until the probe arrives.
@@ -213,19 +243,30 @@ def test_ws_handshake(client, admin_token):
                 break
     except Exception as exc:
         ok, got = False, str(exc)
-    record("Existing functionality: heartbeat + server broadcast reach the client", ok, str(got))
+    record(
+        "Existing functionality: heartbeat + server broadcast reach the client",
+        ok,
+        str(got),
+    )
 
     close_ws(session)
 
     # --- Missing ticket ---------------------------------------------------
-    status, code = attempt_ws(client, subprotocols=["socra.ws"],
-                              headers={"Origin": "http://localhost:5173"})
-    record("Missing ticket is rejected (4401)",
-           status == "rejected" and code == 4401, f"status={status} code={code}")
+    status, code = attempt_ws(
+        client, subprotocols=["socra.ws"], headers={"Origin": "http://localhost:5173"}
+    )
+    record(
+        "Missing ticket is rejected (4401)",
+        status == "rejected" and code == 4401,
+        f"status={status} code={code}",
+    )
 
     status, code = attempt_ws(client, headers={"Origin": "http://localhost:5173"})
-    record("No Sec-WebSocket-Protocol header is rejected (4401)",
-           status == "rejected" and code == 4401, f"status={status} code={code}")
+    record(
+        "No Sec-WebSocket-Protocol header is rejected (4401)",
+        status == "rejected" and code == 4401,
+        f"status={status} code={code}",
+    )
 
     # --- Invalid ticket ---------------------------------------------------
     status, code = attempt_ws(
@@ -233,8 +274,11 @@ def test_ws_handshake(client, admin_token):
         subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}definitely-not-a-real-ticket"],
         headers={"Origin": "http://localhost:5173"},
     )
-    record("Invalid ticket is rejected (4401)",
-           status == "rejected" and code == 4401, f"status={status} code={code}")
+    record(
+        "Invalid ticket is rejected (4401)",
+        status == "rejected" and code == 4401,
+        f"status={status} code={code}",
+    )
 
     # --- Expired ticket ---------------------------------------------------
     original_ttl = ws_ticket_service.ttl_seconds
@@ -247,8 +291,11 @@ def test_ws_handshake(client, admin_token):
             subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}{expired_ticket}"],
             headers={"Origin": "http://localhost:5173"},
         )
-        record("Expired ticket is rejected (4401)",
-               status == "rejected" and code == 4401, f"status={status} code={code}")
+        record(
+            "Expired ticket is rejected (4401)",
+            status == "rejected" and code == 4401,
+            f"status={status} code={code}",
+        )
     finally:
         ws_ticket_service.ttl_seconds = original_ttl
 
@@ -267,9 +314,11 @@ def test_ws_handshake(client, admin_token):
         subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}{replay_ticket}"],
         headers={"Origin": "http://localhost:5173"},
     )
-    record("Replayed (single-use) ticket is rejected on second use",
-           first_use_ok and status2 == "rejected" and code2 == 4401,
-           f"first={status} second={status2} code={code2}")
+    record(
+        "Replayed (single-use) ticket is rejected on second use",
+        first_use_ok and status2 == "rejected" and code2 == 4401,
+        f"first={status} second={status2} code={code2}",
+    )
 
     # --- Legacy scheme: raw JWT offered as subprotocol --------------------
     legacy_jwt = make_token("admin")
@@ -278,56 +327,81 @@ def test_ws_handshake(client, admin_token):
         subprotocols=[legacy_jwt],
         headers={"Origin": "http://localhost:5173"},
     )
-    record("Legacy JWT-as-subprotocol handshake is rejected (4401)",
-           status == "rejected" and code == 4401, f"status={status} code={code}")
+    record(
+        "Legacy JWT-as-subprotocol handshake is rejected (4401)",
+        status == "rejected" and code == 4401,
+        f"status={status} code={code}",
+    )
 
     # --- Unauthorized user receives no live events ------------------------
-    before = client.get("/live/status", headers=auth_header(admin_token)).json().get("connected_clients", 0)
+    before = (
+        client.get("/live/status", headers=auth_header(admin_token))
+        .json()
+        .get("connected_clients", 0)
+    )
     status, _ = attempt_ws(client, headers={"Origin": "http://localhost:5173"})
-    after = client.get("/live/status", headers=auth_header(admin_token)).json().get("connected_clients", 0)
-    record("Unauthorized connection is not registered (receives no events)",
-           status == "rejected" and after <= before,
-           f"status={status} clients before={before} after={after}")
+    after = (
+        client.get("/live/status", headers=auth_header(admin_token))
+        .json()
+        .get("connected_clients", 0)
+    )
+    record(
+        "Unauthorized connection is not registered (receives no events)",
+        status == "rejected" and after <= before,
+        f"status={status} clients before={before} after={after}",
+    )
 
 
 # ---------------------------------------------------------------------------
 # 3. Origin validation
 # ---------------------------------------------------------------------------
 
+
 def test_origin_validation(client, admin_token):
     ticket = issue_ticket(client, admin_token).json()["ticket"]
     proto = [f"{TICKET_SUBPROTOCOL_PREFIX}{ticket}"]
 
-    status, code = attempt_ws(client, subprotocols=proto,
-                              headers={"Origin": "https://evil.example"})
-    record("Cross-site origin is rejected (4403)",
-           status == "rejected" and code == 4403, f"status={status} code={code}")
+    status, code = attempt_ws(
+        client, subprotocols=proto, headers={"Origin": "https://evil.example"}
+    )
+    record(
+        "Cross-site origin is rejected (4403)",
+        status == "rejected" and code == 4403,
+        f"status={status} code={code}",
+    )
 
     status, code = attempt_ws(client, headers={"Origin": "https://evil.example"})
-    record("Cross-site origin is rejected even before ticket handling (4403)",
-           status == "rejected" and code == 4403, f"status={status} code={code}")
+    record(
+        "Cross-site origin is rejected even before ticket handling (4403)",
+        status == "rejected" and code == 4403,
+        f"status={status} code={code}",
+    )
 
     ticket = issue_ticket(client, admin_token).json()["ticket"]
     proto = [f"{TICKET_SUBPROTOCOL_PREFIX}{ticket}"]
-    status, session = attempt_ws(client, subprotocols=proto,
-                                 headers={"Origin": "http://localhost:5173"})
-    record("Configured CORS origin is accepted", status == "accepted",
-           f"status={status}")
+    status, session = attempt_ws(
+        client, subprotocols=proto, headers={"Origin": "http://localhost:5173"}
+    )
+    record("Configured CORS origin is accepted", status == "accepted", f"status={status}")
     if status == "accepted":
         close_ws(session)
 
     ticket = issue_ticket(client, admin_token).json()["ticket"]
     proto = [f"{TICKET_SUBPROTOCOL_PREFIX}{ticket}"]
-    status, session = attempt_ws(client, subprotocols=proto,
-                                 headers={"Origin": "http://testserver"})
+    status, session = attempt_ws(
+        client, subprotocols=proto, headers={"Origin": "http://testserver"}
+    )
     record("Same-host origin is accepted", status == "accepted", f"status={status}")
     if status == "accepted":
         close_ws(session)
 
     ticket = issue_ticket(client, admin_token).json()["ticket"]
     status, session = attempt_ws(client, subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}{ticket}"])
-    record("Non-browser client (no Origin) still authenticates with a ticket",
-           status == "accepted", f"status={status}")
+    record(
+        "Non-browser client (no Origin) still authenticates with a ticket",
+        status == "accepted",
+        f"status={status}",
+    )
     if status == "accepted":
         close_ws(session)
 
@@ -336,26 +410,42 @@ def test_origin_validation(client, admin_token):
 # 4. Admin/Analyst access controls remain intact
 # ---------------------------------------------------------------------------
 
+
 def test_admin_analyst_controls(client, admin_token, analyst_tok):
     resp = client.get("/live/status")
-    record("GET /live/status still requires authentication",
-           resp.status_code == 401, f"status={resp.status_code}")
+    record(
+        "GET /live/status still requires authentication",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     resp = client.get("/live/status", headers=auth_header(analyst_tok))
-    record("Analyst can read /live/status (existing access preserved)",
-           resp.status_code == 200, f"status={resp.status_code}")
+    record(
+        "Analyst can read /live/status (existing access preserved)",
+        resp.status_code == 200,
+        f"status={resp.status_code}",
+    )
 
     resp = client.get("/live/status", headers=auth_header(admin_token))
-    record("Admin can read /live/status (existing access preserved)",
-           resp.status_code == 200, f"status={resp.status_code}")
+    record(
+        "Admin can read /live/status (existing access preserved)",
+        resp.status_code == 200,
+        f"status={resp.status_code}",
+    )
 
     resp = client.get("/splunk/test", headers=auth_header(analyst_tok))
-    record("require_admin still rejects analyst (403)",
-           resp.status_code == 403, f"status={resp.status_code}")
+    record(
+        "require_admin still rejects analyst (403)",
+        resp.status_code == 403,
+        f"status={resp.status_code}",
+    )
 
     resp = client.get("/splunk/test")
-    record("require_admin still rejects unauthenticated callers (401)",
-           resp.status_code == 401, f"status={resp.status_code}")
+    record(
+        "require_admin still rejects unauthenticated callers (401)",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     # Both roles can complete the WS handshake with their own ticket.
     for label, tok in (("admin", admin_token), ("analyst", analyst_tok)):
@@ -365,8 +455,11 @@ def test_admin_analyst_controls(client, admin_token, analyst_tok):
             subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}{ticket}"],
             headers={"Origin": "http://localhost:5173"},
         )
-        record(f"{label.capitalize()} completes the WebSocket handshake",
-               status == "accepted", f"status={status}")
+        record(
+            f"{label.capitalize()} completes the WebSocket handshake",
+            status == "accepted",
+            f"status={status}",
+        )
         if status == "accepted":
             close_ws(session)
 
@@ -374,6 +467,7 @@ def test_admin_analyst_controls(client, admin_token, analyst_tok):
 # ---------------------------------------------------------------------------
 # 5. Logs contain no authentication tokens
 # ---------------------------------------------------------------------------
+
 
 def test_logs_contain_no_tokens(client):
     token = make_token("admin")
@@ -403,8 +497,11 @@ def test_logs_contain_no_tokens(client):
 
         # Missing/invalid ticket handshakes.
         attempt_ws(client, headers={"Origin": "http://localhost:5173"})
-        attempt_ws(client, subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}bogus"],
-                   headers={"Origin": "http://localhost:5173"})
+        attempt_ws(
+            client,
+            subprotocols=[f"{TICKET_SUBPROTOCOL_PREFIX}bogus"],
+            headers={"Origin": "http://localhost:5173"},
+        )
 
     text = get_text()
     problems = []
@@ -416,20 +513,26 @@ def test_logs_contain_no_tokens(client):
         problems.append("full ticket found in logs")
     if ticket and ticket[:20] in text:
         problems.append("ticket prefix (first 20 chars) found in logs")
-    record("Logs contain no authentication tokens (JWT or ticket)",
-           not problems, "; ".join(problems) or "clean")
+    record(
+        "Logs contain no authentication tokens (JWT or ticket)",
+        not problems,
+        "; ".join(problems) or "clean",
+    )
 
 
 # ---------------------------------------------------------------------------
 # 6. REST live endpoints still work (regression)
 # ---------------------------------------------------------------------------
 
+
 def test_rest_live_endpoints(client, analyst_tok):
     resp = client.get("/live/events?after_seq=0&limit=5", headers=auth_header(analyst_tok))
     body = resp.json() if resp.status_code == 200 else {}
-    record("GET /live/events catch-up endpoint still works",
-           resp.status_code == 200 and "current_seq" in body,
-           f"status={resp.status_code}")
+    record(
+        "GET /live/events catch-up endpoint still works",
+        resp.status_code == 200 and "current_seq" in body,
+        f"status={resp.status_code}",
+    )
 
 
 def main():
@@ -438,6 +541,7 @@ def main():
     print("=" * 70)
 
     from fastapi.testclient import TestClient
+
     from main import app
 
     client = TestClient(app)
@@ -456,6 +560,7 @@ def main():
             fn(*args)
         except Exception as exc:
             import traceback
+
             traceback.print_exc()
             record(fn.__name__, False, f"exception: {exc}")
 

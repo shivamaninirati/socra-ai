@@ -348,6 +348,7 @@ function IOCSection({ ioc, investigationId, onLookup }) {
 
     let cancelled = false;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial loading state on mount
     setLoading(true);
 
     api.get(`/investigations/${investigationId}/iocs`)
@@ -362,7 +363,7 @@ function IOCSection({ ioc, investigationId, onLookup }) {
 
       })
 
-      .catch((err) => {
+      .catch(() => {
 
         if (!cancelled) setError("Could not extract IOCs from event.");
 
@@ -610,6 +611,12 @@ function Investigation() {
 
   const [aiSummary, setAiSummary] = useState(null);
 
+  const [aiEvidence, setAiEvidence] = useState(null);
+
+  const [aiConfidence, setAiConfidence] = useState(null);
+
+  const [aiProvider, setAiProvider] = useState(null);
+
   const [aiLoading, setAiLoading] = useState(false);
 
   const [aiError, setAiError] = useState("");
@@ -694,6 +701,10 @@ function Investigation() {
 
     setAiSummary(null);
 
+    setAiEvidence(null);
+
+    setAiConfidence(null);
+
     try {
 
       const response = await api.post("/ai/investigate", {
@@ -713,6 +724,12 @@ function Investigation() {
       } else {
 
         setAiSummary(data.analysis || "No AI investigation was returned.");
+
+        setAiEvidence(data.evidence || null);
+
+        setAiConfidence(data.confidence || null);
+
+        setAiProvider(data.provider || data.model || "Configured AI provider");
 
       }
 
@@ -748,6 +765,10 @@ function Investigation() {
 
       setAiSummary(null);
 
+      setAiEvidence(null);
+
+      setAiConfidence(null);
+
       try {
 
         const response = await api.post("/ai/investigate", {
@@ -769,6 +790,12 @@ function Investigation() {
         } else {
 
           setAiSummary(data.analysis || "No AI investigation was returned.");
+
+          setAiEvidence(data.evidence || null);
+
+          setAiConfidence(data.confidence || null);
+
+          setAiProvider(data.provider || data.model || "Configured AI provider");
 
         }
 
@@ -1942,7 +1969,7 @@ function Investigation() {
 
                   </button>
 
-                  <span className="text-[10px] text-slate-500">Ensure the Ollama service is running and the model is installed.</span>
+                  <span className="text-[10px] text-slate-500">Check that the configured AI provider is available and its model is installed.</span>
 
                 </div>
 
@@ -1956,7 +1983,7 @@ function Investigation() {
 
                   <Bot size={16} className="text-slate-300" />
 
-                  <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">SOCRA AI — Llama 3 Analysis</span>
+                  <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">SOCRA AI — {aiProvider || "AI Analysis"}</span>
 
                   <span className="ml-auto text-[10px] text-slate-500">Generated in real-time</span>
 
@@ -1971,6 +1998,21 @@ function Investigation() {
                   </pre>
 
                 </div>
+
+                {aiEvidence && (
+                  <div className="mt-3 rounded-lg border border-slate-800/60 bg-slate-900/30 p-4 text-xs text-slate-400">
+                    <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span>Evidence confidence: <strong className="text-slate-200">{aiConfidence?.level || "Unrated"}</strong></span>
+                      {aiEvidence.host && <span>Host: <strong className="text-slate-200">{aiEvidence.host}</strong></span>}
+                      {aiEvidence.event_id && <span>Event ID: <strong className="text-slate-200">{aiEvidence.event_id}</strong></span>}
+                      {aiEvidence.timestamp && <span>Time: <strong className="text-slate-200">{aiEvidence.timestamp}</strong></span>}
+                    </div>
+                    {aiEvidence.iocs?.length > 0 && <div>IOCs: {aiEvidence.iocs.join(", ")}</div>}
+                    {aiEvidence.related_event_ids?.length > 0 && <div className="mt-1">Related event IDs: {aiEvidence.related_event_ids.join(", ")}</div>}
+                    <div className="mt-2 text-[10px] text-slate-500">{aiConfidence?.basis}</div>
+                    <div className="mt-2 text-[10px] text-amber-300/80">Analyst assistance — verify findings against telemetry.</div>
+                  </div>
+                )}
 
                 <button
 

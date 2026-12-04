@@ -11,14 +11,11 @@ import {
   X,
   Clock,
   Sparkles,
-  ChevronDown,
   Loader2,
   HelpCircle,
   AlertTriangle,
-  CheckCircle,
   History,
   FileJson,
-  ArrowUpRight,
   Zap,
 } from "lucide-react";
 
@@ -409,8 +406,7 @@ function EnterpriseSearchBar({
   const [validationErrors, setValidationErrors] =
     useState([]);
 
-  const [showPreview, setShowPreview] =
-    useState(false);
+  const [cursorPosition, setCursorPosition] = useState(0);
 
   const inputRef = useRef(null);
 
@@ -424,11 +420,13 @@ function EnterpriseSearchBar({
      SYNC EXTERNAL VALUE
      ========================================================== */
 
+  /* eslint-disable react-hooks/set-state-in-effect -- syncing controlled value is intentional */
   useEffect(() => {
     if (value !== undefined && value !== queryStr) {
       setQueryStr(value);
     }
-  }, [value]);
+  }, [value, queryStr]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   /* ==========================================================
      QUERY UPDATE
@@ -437,6 +435,7 @@ function EnterpriseSearchBar({
   const updateQuery = useCallback(
     (text, cursorPosition = null) => {
       setQueryStr(text);
+      setCursorPosition(cursorPosition ?? text.length);
 
       onChange?.(text);
 
@@ -495,6 +494,7 @@ function EnterpriseSearchBar({
      VALIDATION
      ========================================================== */
 
+  /* eslint-disable react-hooks/set-state-in-effect -- validation runs on query change */
   useEffect(() => {
     if (!queryStr.trim()) {
       setValidationErrors([]);
@@ -518,6 +518,7 @@ function EnterpriseSearchBar({
       setValidationErrors([]);
     }
   }, [queryStr]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   /* ==========================================================
      HISTORY
@@ -588,6 +589,7 @@ function EnterpriseSearchBar({
      BACKEND LIVE SUGGESTIONS
      ========================================================== */
 
+  /* eslint-disable react-hooks/set-state-in-effect -- suggestions run asynchronously in a debounced timeout */
   useEffect(() => {
     if (suggestionsFetchRef.current) {
       clearTimeout(suggestionsFetchRef.current);
@@ -664,17 +666,13 @@ function EnterpriseSearchBar({
       }
     };
   }, [queryStr]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   /* ==========================================================
      BUILD SUGGESTIONS
      ========================================================== */
 
   const suggestions = useMemo(() => {
-    const input = inputRef.current;
-
-    const cursorPosition =
-      input?.selectionStart ?? queryStr.length;
-
     const context = getQueryContext(
       queryStr,
       cursorPosition
@@ -878,7 +876,7 @@ function EnterpriseSearchBar({
     };
   }, [
     queryStr,
-    activeField,
+    cursorPosition,
     liveSuggestions,
     serverHistory,
   ]);
@@ -924,11 +922,11 @@ function EnterpriseSearchBar({
        */
       if (item._type === "history") {
         setTimeout(() => {
-          executeSearch(result.text);
+          onSearchSubmit?.(result.text);
         }, 0);
       }
     },
-    [queryStr, updateQuery]
+    [queryStr, updateQuery, onSearchSubmit]
   );
 
   /* ==========================================================
@@ -1212,6 +1210,7 @@ function EnterpriseSearchBar({
         e.target.selectionStart ?? text.length;
 
       setQueryStr(text);
+      setCursorPosition(cursor);
 
       onChange?.(text);
 
@@ -1241,57 +1240,11 @@ function EnterpriseSearchBar({
      ========================================================== */
 
   const handleCursorChange = useCallback(() => {
+    setCursorPosition(inputRef.current?.selectionStart ?? queryStr.length);
     detectActiveField();
 
     setSelectedSuggestion(0);
-  }, [detectActiveField]);
-
-  /* ==========================================================
-     PREVIEW
-     ========================================================== */
-
-  const parsedQuery = useMemo(() => {
-    try {
-      return parseQuery(queryStr);
-    } catch {
-      return null;
-    }
-  }, [queryStr]);
-
-  const previewFilters = useMemo(() => {
-    if (!queryStr.trim()) {
-      return [];
-    }
-
-    const tokens = {};
-
-    /*
-     * Simple UI preview parser.
-     */
-    const fieldRegex =
-      /(\w+):(?:"([^"]*)"|\[([^\]]*)\]|(\S+))/g;
-
-    let match;
-
-    while (
-      (match =
-        fieldRegex.exec(queryStr)) !== null
-    ) {
-      tokens[
-        match[1].toLowerCase()
-      ] =
-        match[2] ??
-        match[3] ??
-        match[4];
-    }
-
-    return Object.entries(tokens).map(
-      ([field, filterValue]) => ({
-        field,
-        value: filterValue,
-      })
-    );
-  }, [queryStr]);
+  }, [detectActiveField, queryStr]);
 
   /* ==========================================================
      DROPDOWN VISIBILITY
@@ -1312,7 +1265,7 @@ function EnterpriseSearchBar({
         e.preventDefault();
         executeSearch();
       }}
-      className="relative w-full"
+      className="relative w-full max-w-full"
     >
       {/* ======================================================
           SEARCH INPUT
@@ -1464,7 +1417,7 @@ function EnterpriseSearchBar({
           ====================================================== */}
 
       {validationErrors.length > 0 && (
-        <div className="mt-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2">
+        <div className="absolute top-full left-0 right-0 mt-2 z-50 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2">
           <div className="flex items-start gap-2">
             <AlertTriangle
               size={14}
@@ -1737,93 +1690,13 @@ function EnterpriseSearchBar({
           SEARCH STATUS
           ====================================================== */}
 
-      {(totalResults !== null ||
-        previewFilters.length > 0) && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {totalResults !== null && (
-              <span className="text-[10px] text-slate-500">
-                {totalResults.toLocaleString()} results
-              </span>
-            )}
-
-            {queryStr && validationErrors.length === 0 && (
-              <span className="flex items-center gap-1 text-[10px] text-emerald-500">
-                <CheckCircle size={11} />
-                Valid query
-              </span>
-            )}
-          </div>
-
-          {previewFilters.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setShowPreview(
-                  (current) => !current
-                )
-              }
-              className="flex items-center gap-1 text-[10px] text-slate-500 hover:text-cyan-400"
-            >
-              <ArrowUpRight size={11} />
-
-              Preview
-
-              <ChevronDown
-                size={11}
-                className={
-                  showPreview
-                    ? "rotate-180"
-                    : ""
-                }
-              />
-            </button>
-          )}
+      {totalResults !== null && (
+        <div className="absolute top-full left-0 right-0 mt-2 z-50 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2">
+          <span className="text-[10px] text-slate-500">
+            {totalResults.toLocaleString()} results
+          </span>
         </div>
       )}
-
-      {/* ======================================================
-          PREVIEW
-          ====================================================== */}
-
-      {showPreview &&
-        previewFilters.length > 0 && (
-          <div className="mt-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="mb-2 flex items-center gap-2">
-              <FileJson
-                size={13}
-                className="text-cyan-400"
-              />
-
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Parsed Filters
-              </span>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {previewFilters.map(
-                (filter) => (
-                  <div
-                    key={`${filter.field}-${filter.value}`}
-                    className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1"
-                  >
-                    <span className="text-[10px] font-semibold text-cyan-400">
-                      {filter.field}
-                    </span>
-
-                    <span className="mx-1 text-slate-700">
-                      :
-                    </span>
-
-                    <span className="font-mono text-[10px] text-slate-300">
-                      {filter.value}
-                    </span>
-                  </div>
-                )
-              )}
-            </div>
-          </div>
-        )}
     </form>
   );
 }

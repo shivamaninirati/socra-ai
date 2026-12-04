@@ -1,12 +1,11 @@
 import hashlib
 import json
-import os
 import threading
 import time
-from math import ceil
 from datetime import datetime, timedelta
-from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from math import ceil
+
+from fastapi import APIRouter, Depends
 
 from app.auth.dependencies import get_current_user
 from app.core.logger import get_module_logger
@@ -26,8 +25,8 @@ logger = get_module_logger("routes.logs")
 # ==========================================================================
 LOGS_BASE_CACHE_TTL = 4.0
 _logs_base_lock = threading.Lock()
-_logs_base_cache = {}
-_logs_base_cache_ts = {}
+_logs_base_cache: dict[tuple[str, bool], list[dict]] = {}
+_logs_base_cache_ts: dict[tuple[str, bool], float] = {}
 
 SEVERITY_COUNT_KEYS = ["Critical", "High", "Medium", "Low", "Informational"]
 
@@ -47,7 +46,13 @@ def _event_dedup_key(event: dict):
     ev = event.get("event", {}) or {}
     record = ev.get("record_number")
     if record not in (None, ""):
-        return ("rec", str(ev.get("host", "")), str(ev.get("channel", "")), str(record), str(ev.get("time", "")))
+        return (
+            "rec",
+            str(ev.get("host", "")),
+            str(ev.get("channel", "")),
+            str(record),
+            str(ev.get("time", "")),
+        )
     try:
         payload = json.dumps(ev, default=str, sort_keys=True)
         return ("hash", hashlib.sha256(payload.encode()).hexdigest())
@@ -97,16 +102,13 @@ def _enrich_item(item: dict, keep_stored_severity: bool = False) -> dict:
     detection_block = item.get("detection", {})
 
     event_block["process_name"] = sanitize_process_name(
-        event_block.get("image", ""),
-        event_block.get("process_name", "")
+        event_block.get("image", ""), event_block.get("process_name", "")
     )
 
     # Same normalized PID sentinel the pipeline stores ('Not available' when
     # the event carries no PID) — idempotent, so live and historical rows
     # render identically.
-    event_block["process_id"] = normalize_process_id(
-        event_block.get("process_id", "")
-    )
+    event_block["process_id"] = normalize_process_id(event_block.get("process_id", ""))
 
     # Task 19: shared Sysmon classification — determined ONLY from the actual
     # channel/source/provider, never inferred from the numeric Event ID.
@@ -117,7 +119,7 @@ def _enrich_item(item: dict, keep_stored_severity: bool = False) -> dict:
     enriched = enrich_log_payload(
         lookup_id,
         detection_block.get("severity", ""),
-        event_block.get("command_line", "")
+        event_block.get("command_line", ""),
     )
 
     detection_block["detection"] = enriched["detection"]
@@ -126,7 +128,11 @@ def _enrich_item(item: dict, keep_stored_severity: bool = False) -> dict:
         detection_block["severity"] = _normalize_stored_severity(detection_block.get("severity"))
     else:
         incoming_sev = str(detection_block.get("severity", "")).strip().lower()
-        if incoming_sev in ["info", "informational", "", "none"] or enriched["severity"] in ["Medium", "High", "Critical"]:
+        if incoming_sev in ["info", "informational", "", "none"] or enriched["severity"] in [
+            "Medium",
+            "High",
+            "Critical",
+        ]:
             detection_block["severity"] = enriched["severity"]
         else:
             detection_block["severity"] = detection_block.get("severity", enriched["severity"])
@@ -175,8 +181,8 @@ def _get_enriched_base(source: str, keep_stored_severity: bool = False):
 # ==========================================================================
 SEARCH_CACHE_TTL = 4.0
 _search_cache_lock = threading.Lock()
-_search_cache = {}
-_search_cache_ts = {}
+_search_cache: dict[tuple[str, str], tuple[list[dict], int]] = {}
+_search_cache_ts: dict[tuple[str, str], float] = {}
 
 
 def _get_enriched_search(query: str, source: str, limit: int):
@@ -188,9 +194,7 @@ def _get_enriched_search(query: str, source: str, limit: int):
         cached_ts = _search_cache_ts.get(cache_key, 0.0)
         if cached is not None and (now - cached_ts) < SEARCH_CACHE_TTL:
             return cached
-    raw_results, search_total = search_engine.search_with_count(
-        query, source, limit=limit
-    )
+    raw_results, search_total = search_engine.search_with_count(query, source, limit=limit)
     for item in raw_results:
         _enrich_item(item, keep_stored_severity=False)
     cached = (raw_results, search_total)
@@ -200,7 +204,7 @@ def _get_enriched_search(query: str, source: str, limit: int):
     return cached
 
 
-def _time_range_cutoff(time_range: Optional[str]):
+def _time_range_cutoff(time_range: str | None):
     """ISO cutoff for SQL-side time-window filtering, or None for all time."""
     if not time_range or time_range == "all":
         return None
@@ -222,7 +226,9 @@ def _time_range_cutoff(time_range: Optional[str]):
     return (now - delta).isoformat()
 
 
-def _matches_request_filters(item, severity, host, mitre, event_id, process, process_id, user, status):
+def _matches_request_filters(
+    item, severity, host, mitre, event_id, process, process_id, user, status
+):
     """True when the enriched event passes the request field filters.
 
     Mirrors _apply_filters_in_memory (minus severity counts and the time
@@ -253,7 +259,18 @@ def _matches_request_filters(item, severity, host, mitre, event_id, process, pro
     return True
 
 
-def _filter_live_newest(items, limit, severity=None, host=None, mitre=None, event_id=None, process=None, process_id=None, user=None, status=None):
+def _filter_live_newest(
+    items,
+    limit,
+    severity=None,
+    host=None,
+    mitre=None,
+    event_id=None,
+    process=None,
+    process_id=None,
+    user=None,
+    status=None,
+):
     """Newest-first bounded live filter.
 
     The live store is already ordered newest-first, so the first `limit`
@@ -262,14 +279,27 @@ def _filter_live_newest(items, limit, severity=None, host=None, mitre=None, even
     """
     filtered = []
     for item in items:
-        if _matches_request_filters(item, severity, host, mitre, event_id, process, process_id, user, status):
+        if _matches_request_filters(
+            item, severity, host, mitre, event_id, process, process_id, user, status
+        ):
             filtered.append(item)
             if len(filtered) >= limit:
                 break
     return filtered
 
 
-def _apply_filters_in_memory(raw_results, severity, host, mitre, event_id, process, process_id, user, status, time_range):
+def _apply_filters_in_memory(
+    raw_results,
+    severity,
+    host,
+    mitre,
+    event_id,
+    process,
+    process_id,
+    user,
+    status,
+    time_range,
+):
     """In-memory filter pass (used for the live store and keyword searches)."""
     filtered_results = []
     severity_counts = {key: 0 for key in SEVERITY_COUNT_KEYS}
@@ -290,7 +320,11 @@ def _apply_filters_in_memory(raw_results, severity, host, mitre, event_id, proce
             continue
         if process and process != "All" and event_block.get("process_name") != process:
             continue
-        if process_id and process_id != "All" and str(event_block.get("process_id", "")) != process_id:
+        if (
+            process_id
+            and process_id != "All"
+            and str(event_block.get("process_id", "")) != process_id
+        ):
             continue
         if user and user != "All" and event_block.get("user") != user:
             continue
@@ -298,8 +332,10 @@ def _apply_filters_in_memory(raw_results, severity, host, mitre, event_id, proce
             actual_status = event_block.get("status") or detection_block.get("status") or "New"
             if actual_status != status:
                 continue
-        if time_range and time_range != "all" and not _within_time_range(
-            event_block.get("time"), time_range, current_utc_now
+        if (
+            time_range
+            and time_range != "all"
+            and not _within_time_range(event_block.get("time"), time_range, current_utc_now)
         ):
             continue
 
@@ -313,16 +349,15 @@ def _apply_filters_in_memory(raw_results, severity, host, mitre, event_id, proce
     return filtered_results, severity_counts
 
 
-def _slice_response(filtered_results, severity_counts, page, limit, query, source, known_total=None):
+def _slice_response(
+    filtered_results, severity_counts, page, limit, query, source, known_total=None
+):
     """Sort newest-first and slice the page (response contract preserved).
 
     known_total: when the search pipeline already computed the true match
     count (SQL COUNT), use it instead of the bounded fetched result length.
     """
-    filtered_results.sort(
-        key=lambda x: x.get("event", {}).get("time", ""),
-        reverse=True
-    )
+    filtered_results.sort(key=lambda x: x.get("event", {}).get("time", ""), reverse=True)
     total_matches = known_total if known_total is not None else len(filtered_results)
     start_index = (page - 1) * limit
     end_index = start_index + limit
@@ -370,11 +405,8 @@ def _within_time_range(event_time_str, time_range, current_utc_now):
         return time_delta <= timedelta(days=30)
     return True
 
-router = APIRouter(
-    prefix="/logs",
-    tags=["Logs"],
-    dependencies=[Depends(get_current_user)]
-)
+
+router = APIRouter(prefix="/logs", tags=["Logs"], dependencies=[Depends(get_current_user)])
 
 # ==========================================================================
 # ==========================================================================
@@ -386,38 +418,34 @@ router = APIRouter(
 # are re-exported for backward compatibility with existing importers.
 # ==========================================================================
 from app.registry.windows_event_registry import (
-    WINDOWS_EVENT_RULES as WINDOWS_EVENT_REGISTRY,
     _normalize_severity_value,
-    MITRE_MATRIX_GLOSSARY,
     enrich_log_payload,
+    normalize_event_description,
+    normalize_process_id,
     resolve_event_lookup_id,
     sanitize_process_name,
-    normalize_process_id,
-    normalize_event_description,
-    get_event_rule,
-    get_process_rule,
-    supported_event_ids,
-    supported_processes,
 )
+
 
 @router.get("/windows")
 def get_windows_logs(
     page: int = 1,
     limit: int = 100,
-    search: Optional[str] = None,
-    severity: Optional[str] = None,
-    host: Optional[str] = None,
-    mitre: Optional[str] = None,
-    event_id: Optional[str] = None,
-    process: Optional[str] = None,
-    process_id: Optional[str] = None,
-    user: Optional[str] = None,
-    status: Optional[str] = None,
-    time_range: Optional[str] = None,
+    search: str | None = None,
+    severity: str | None = None,
+    host: str | None = None,
+    mitre: str | None = None,
+    event_id: str | None = None,
+    process: str | None = None,
+    process_id: str | None = None,
+    user: str | None = None,
+    status: str | None = None,
+    time_range: str | None = None,
     source: str = "all",
 ):
     page = max(page, 1)
-    limit = max(min(limit, 100000), 1)
+    # Keep each response bounded; callers can page through the full result set.
+    limit = max(min(limit, 1000), 1)
     engine_query = search if search else ""
 
     # ------------------------------------------------------------------
@@ -431,30 +459,64 @@ def get_windows_logs(
         # The enriched match set is cached briefly so repeated or paginated
         # searches don't re-enrich thousands of events on every request.
         search_limit = min(max(limit, 50), 5000)
-        raw_results, search_total = _get_enriched_search(
-            engine_query, source, search_limit
-        )
+        raw_results, search_total = _get_enriched_search(engine_query, source, search_limit)
         filtered_results, severity_counts = _apply_filters_in_memory(
-            raw_results, severity, host, mitre, event_id, process, process_id, user, status, time_range
+            raw_results,
+            severity,
+            host,
+            mitre,
+            event_id,
+            process,
+            process_id,
+            user,
+            status,
+            time_range,
         )
         # The SQL keyword COUNT alone ignores the field filters applied in
         # memory above, which would overstate the total on combined searches.
         # When any field filter is active, recompute the total as a single SQL
         # COUNT over keyword + field filters (exact semantics, indexed).
-        if any(v for v in [severity, host, mitre, event_id, process, process_id, user, status, time_range] if v and v != "All"):
+        if any(
+            v
+            for v in [
+                severity,
+                host,
+                mitre,
+                event_id,
+                process,
+                process_id,
+                user,
+                status,
+                time_range,
+            ]
+            if v and v != "All"
+        ):
             try:
-                search_total = search_engine.count_with_filters(engine_query, {
-                    "severity": severity, "host": host, "mitre": mitre,
-                    "event_id": event_id, "process": process,
-                    "process_id": process_id, "user": user, "status": status,
-                    "time_from": _time_range_cutoff(time_range),
-                })
+                search_total = search_engine.count_with_filters(
+                    engine_query,
+                    {
+                        "severity": severity,
+                        "host": host,
+                        "mitre": mitre,
+                        "event_id": event_id,
+                        "process": process,
+                        "process_id": process_id,
+                        "user": user,
+                        "status": status,
+                        "time_from": _time_range_cutoff(time_range),
+                    },
+                )
             except Exception:
                 # Fall back to the keyword-only total; results remain correct.
                 pass
         return _slice_response(
-            filtered_results, severity_counts, page, limit, engine_query, source,
-            known_total=search_total
+            filtered_results,
+            severity_counts,
+            page,
+            limit,
+            engine_query,
+            source,
+            known_total=search_total,
         )
 
     # ------------------------------------------------------------------
@@ -463,7 +525,16 @@ def get_windows_logs(
     if source == "live":
         raw_results = _get_enriched_base("live", keep_stored_severity=True)
         filtered_results, severity_counts = _apply_filters_in_memory(
-            raw_results, severity, host, mitre, event_id, process, process_id, user, status, time_range
+            raw_results,
+            severity,
+            host,
+            mitre,
+            event_id,
+            process,
+            process_id,
+            user,
+            status,
+            time_range,
         )
         return _slice_response(filtered_results, severity_counts, page, limit, engine_query, source)
 
@@ -474,7 +545,6 @@ def get_windows_logs(
     # memory. The freshest live events are merged onto page 1.
     # ------------------------------------------------------------------
     from app.storage.sqlite_storage import sqlite_storage
-    from app.collector.event_store import event_store
 
     filters = {
         "time_from": _time_range_cutoff(time_range),
@@ -509,7 +579,16 @@ def get_windows_logs(
         # — the freshest events still arrive instantly over the WebSocket.
         live_items = _get_enriched_base("live", keep_stored_severity=True)
         live_filtered = _filter_live_newest(
-            live_items, limit, severity, host, mitre, event_id, process, process_id, user, status
+            live_items,
+            limit,
+            severity,
+            host,
+            mitre,
+            event_id,
+            process,
+            process_id,
+            user,
+            status,
         )
         live_filtered.sort(key=lambda x: x.get("event", {}).get("time", ""), reverse=True)
 
@@ -542,33 +621,47 @@ def get_windows_logs(
 # ==========================================================================
 @router.get("/analytics/dashboard")
 def get_dashboard_today_analytics(
-    search: Optional[str] = None,
-    host: Optional[str] = None,
-    severity: Optional[str] = None,
-    mitre: Optional[str] = None,
+    search: str | None = None,
+    host: str | None = None,
+    severity: str | None = None,
+    mitre: str | None = None,
 ):
     """
-    Centralized Aggregation Pipeline: Slices and extracts aggregate trends from midnight today 
+    Centralized Aggregation Pipeline: Slices and extracts aggregate trends from midnight today
     across full data pools, mirroring enterprise Splunk structures natively.
     """
     # Use enterprise single source of truth: storage_manager.get_todays_events()
     # Returns ALL 11,452+ today's events (deduplicated, filtered to today only)
     from app.storage.storage_manager import storage_manager
+
     today_logs = storage_manager.get_todays_events()
-    
+
     # Initialize time variables for trend chart calculations
     current_utc_now = datetime.utcnow()
     today_start_utc = current_utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
     logger.debug("Dashboard using FULL today's dataset: %s events", len(today_logs))
-    severity_distribution = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Informational": 0}
-    top_host_map = {}
-    unique_hosts = set()
-    events_per_hour = {}
+    severity_distribution: dict[str, int] = {
+        "Critical": 0,
+        "High": 0,
+        "Medium": 0,
+        "Low": 0,
+        "Informational": 0,
+    }
+    top_host_map: dict[str, int] = {}
+    unique_hosts: set[str] = set()
+    events_per_hour: dict[str, dict[str, int | str]] = {}
 
     current_hour = current_utc_now.hour
     for h in range(current_hour + 1):
         label = f"{str(h).zfill(2)}:00"
-        events_per_hour[label] = {"time": label, "Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Informational": 0}
+        events_per_hour[label] = {
+            "time": label,
+            "Critical": 0,
+            "High": 0,
+            "Medium": 0,
+            "Low": 0,
+            "Informational": 0,
+        }
 
     for item in today_logs:
         ev = item.get("event", {})
@@ -577,25 +670,32 @@ def get_dashboard_today_analytics(
         # Task 19: shared Sysmon classification (registry helper) — the same
         # classifier the Alerts table uses, so dashboard and alerts agree.
         lookup_id = resolve_event_lookup_id(ev)
-        
-        enriched = enrich_log_payload(lookup_id, det.get("severity", ""), ev.get("command_line", ""))
+
+        enriched = enrich_log_payload(
+            lookup_id, det.get("severity", ""), ev.get("command_line", "")
+        )
         sev_name = enriched["severity"].capitalize()
         if sev_name not in severity_distribution:
             sev_name = "Informational"
 
-        if host and host != "All" and ev.get("host") != host: continue
-        if severity and severity != "All" and sev_name != severity: continue
-        if mitre and mitre != "All" and enriched["mitre_id"] != mitre: continue
+        if host and host != "All" and ev.get("host") != host:
+            continue
+        if severity and severity != "All" and sev_name != severity:
+            continue
+        if mitre and mitre != "All" and enriched["mitre_id"] != mitre:
+            continue
         if search:
+            raw_id = str(ev.get("event_id", "") or "")
             m_query = search.lower()
             text_match = (
-                m_query in raw_id or
-                m_query in ev.get("host", "").lower() or
-                m_query in ev.get("user", "").lower() or
-                m_query in sev_name.lower() or
-                m_query in enriched["mitre_id"].lower()
+                m_query in raw_id
+                or m_query in ev.get("host", "").lower()
+                or m_query in ev.get("user", "").lower()
+                or m_query in sev_name.lower()
+                or m_query in enriched["mitre_id"].lower()
             )
-            if not text_match: continue
+            if not text_match:
+                continue
 
         severity_distribution[sev_name] += 1
         log_host = ev.get("host") or ev.get("computer")
@@ -609,7 +709,7 @@ def get_dashboard_today_analytics(
             if dt.hour <= current_hour:
                 h_label = f"{str(dt.hour).zfill(2)}:00"
                 if h_label in events_per_hour:
-                    events_per_hour[h_label][sev_name] += 1
+                    events_per_hour[h_label][sev_name] = int(events_per_hour[h_label][sev_name]) + 1
         except Exception:
             pass
 
@@ -622,13 +722,13 @@ def get_dashboard_today_analytics(
             "high": severity_distribution["High"] + severity_distribution["Critical"],
             "hosts": len(unique_hosts),
             "eps": eps_rate,
-            "critical": severity_distribution["Critical"]
+            "critical": severity_distribution["Critical"],
         },
         "severity": severity_distribution,
         "events_per_hour": events_per_hour,
         "top_hosts": sorted(top_host_map.items(), key=lambda x: x[1], reverse=True)[:8],
         "collector": {
             "live_events": len(today_logs),
-            "history_events": len(today_logs)
-        }
+            "history_events": len(today_logs),
+        },
     }

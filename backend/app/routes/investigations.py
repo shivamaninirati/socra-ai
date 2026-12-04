@@ -1,9 +1,8 @@
-from typing import Optional
-
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_roles
+from app.services.audit_service import record_audit
 from app.services.investigation_service import (
     INVESTIGATION_STATUSES,
     investigation_service,
@@ -29,10 +28,20 @@ class NoteRequest(BaseModel):
 
 
 @router.post("")
-def create_investigation(request: EventRequest):
+def create_investigation(
+    request: EventRequest,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     """Create a persistent investigation for an alert, or reuse the existing
     record when this alert was already investigated."""
     investigation = investigation_service.create_or_get(request.event)
+    record_audit(
+        "investigation.created",
+        user.get("sub"),
+        "investigation",
+        investigation.get("id"),
+    )
     return {"success": True, "investigation": investigation}
 
 
@@ -55,7 +64,12 @@ def get_investigation(investigation_id: str):
 
 
 @router.put("/{investigation_id}/status")
-def update_status(investigation_id: str, request: StatusRequest):
+def update_status(
+    investigation_id: str,
+    request: StatusRequest,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     status = request.status
     if status not in INVESTIGATION_STATUSES:
         return {
@@ -65,17 +79,30 @@ def update_status(investigation_id: str, request: StatusRequest):
     investigation = investigation_service.update_status(investigation_id, status)
     if not investigation:
         return {"success": False, "error": "Investigation not found"}
+    record_audit(
+        "investigation.status.changed",
+        user.get("sub"),
+        "investigation",
+        investigation_id,
+        {"status": status},
+    )
     return {"success": True, "investigation": investigation}
 
 
 @router.put("/{investigation_id}/notes")
-def add_note(investigation_id: str, request: NoteRequest):
+def add_note(
+    investigation_id: str,
+    request: NoteRequest,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     note = request.note.strip()
     if not note:
         return {"success": False, "error": "Note cannot be empty."}
     investigation = investigation_service.add_note(investigation_id, note)
     if not investigation:
         return {"success": False, "error": "Investigation not found"}
+    record_audit("investigation.note.added", user.get("sub"), "investigation", investigation_id)
     return {"success": True, "investigation": investigation}
 
 
@@ -84,6 +111,7 @@ def get_event_iocs(investigation_id: str):
     """Deep field-aware IOC extraction from the event's full envelope.
     Inspects structured fields, raw XML, EventData, and command lines."""
     from app.ioc.event_ioc_extractor import event_ioc_extractor
+
     investigation = investigation_service.get(investigation_id)
     if not investigation:
         return {"success": False, "error": "Investigation not found"}

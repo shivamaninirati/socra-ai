@@ -62,9 +62,7 @@ def get_collector_runtime_status() -> dict:
         privilege_error = data.get("privilege_error") or None
         message = data.get("message")
         if not message:
-            message = (
-                "Standalone collector is running and ingesting telemetry."
-            )
+            message = "Standalone collector is running and ingesting telemetry."
         return {
             "running": True,
             "status": "Running",
@@ -92,8 +90,9 @@ def get_collector_runtime_status() -> dict:
         privilege_error = getattr(collector, "privilege_error", None)
         if privilege_error:
             message = (
-                "In-process collector is running but " + privilege_error +
-                " System/Application channels are collected; Security channel "
+                "In-process collector is running but "
+                + privilege_error
+                + " System/Application channels are collected; Security channel "
                 "events are skipped until the backend runs elevated."
             )
         else:

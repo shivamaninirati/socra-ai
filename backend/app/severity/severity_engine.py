@@ -1,13 +1,11 @@
 from app.registry.windows_event_registry import (
-    SEVERITY_ORDER,
     SEVERITY_RANK,
-    get_event_rule,
     WINDOWS_EVENT_RULES,
+    get_event_rule,
 )
 
 
 class SeverityEngine:
-
     def __init__(self):
         # Reverse index: detection label -> registry default severity, built
         # once from the authoritative registry so this engine can never drift

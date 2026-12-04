@@ -21,6 +21,7 @@ function ResetPassword() {
   const [canResend, setCanResend] = useState(false);
   const [otpVerified, setOtpVerified] = useState(false);
   const inputRefs = useRef([]);
+  const timerRef = useRef(null);
 
   useEffect(() => {
     if (!email) {
@@ -33,15 +34,28 @@ function ResetPassword() {
 
   useEffect(() => {
     if (countdown <= 0) {
-      setCanResend(true);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       return;
     }
 
-    const timer = setTimeout(() => {
-      setCountdown((previous) => previous - 1);
+    timerRef.current = setTimeout(() => {
+      setCountdown((previous) => {
+        const next = previous - 1;
+        if (next <= 0) {
+          setCanResend(true);
+        }
+        return next;
+      });
     }, 1000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
   }, [countdown]);
 
   const handleOtpChange = (index, value) => {
@@ -185,7 +199,7 @@ function ResetPassword() {
       const response = await api.post("/forgot-password", { email });
 
       if (response.data?.success) {
-        setSuccess("A new reset code has been sent.");
+        setSuccess(response.data.message || "If an account exists with this email, a reset code has been sent.");
         setOtp(["", "", "", "", "", ""]);
         setOtpVerified(false);
         setCountdown(60);

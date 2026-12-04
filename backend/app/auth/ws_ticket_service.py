@@ -108,7 +108,7 @@ def extract_ticket(subprotocol_header: str):
     for entry in subprotocol_header.split(","):
         entry = entry.strip()
         if entry.startswith(TICKET_SUBPROTOCOL_PREFIX):
-            return entry[len(TICKET_SUBPROTOCOL_PREFIX):]
+            return entry[len(TICKET_SUBPROTOCOL_PREFIX) :]
     return ""
 
 

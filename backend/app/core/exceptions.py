@@ -7,6 +7,7 @@ All exceptions inherit from SocraError for consistent handling.
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
+
 from app.core.logger import get_module_logger
 
 logger = get_module_logger("exceptions")
@@ -15,6 +16,7 @@ logger = get_module_logger("exceptions")
 # ═══════════════════════════════════════════════════════════════
 # Custom Exception Hierarchy
 # ═══════════════════════════════════════════════════════════════
+
 
 class SocraError(Exception):
     """Base exception for all SOCRA AI errors."""
@@ -85,11 +87,11 @@ class StorageError(SocraError):
 # Global Exception Handlers (registered with FastAPI)
 # ═══════════════════════════════════════════════════════════════
 
+
 async def socra_exception_handler(request: Request, exc: SocraError):
     """Handle all custom SOCRA exceptions with structured response."""
     logger.warning(
-        f"{exc.__class__.__name__}: {exc.message} | "
-        f"path={request.url.path} method={request.method}"
+        f"{exc.__class__.__name__}: {exc.message} | path={request.url.path} method={request.method}"
     )
     return JSONResponse(
         status_code=exc.status_code,

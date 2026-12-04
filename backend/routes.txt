@@ -1,0 +1,11 @@
+[Windows Reader] Initialized for channels: ['Security', 'System', 'Application']
+[SourceManager] Registered: windows
+[SourceManager] Registered: sysmon
+[SourceManager] Sysmon channel detected and registered
+[SQLite] Unique index created for duplicate prevention
+[SQLite] Fingerprint dedup trigger created (Task 18)
+[SQLite] Event envelope backfill queued
+[SQLite] Single database writer thread started
+[SQLite] Backfilling event envelope columns...
+[Windows Reader] Initialized for channels: ['Security', 'System', 'Application']
+[SourceManager] Registered: windows

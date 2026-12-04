@@ -29,19 +29,18 @@ import signal
 import sys
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.collector.collector_service import CollectorService  # noqa: E402
-from app.collector.privilege_check import (  # noqa: E402
+from app.collector.collector_service import CollectorService
+from app.collector.privilege_check import (
     PRIVILEGE_ERROR_MESSAGE,
     security_log_access,
 )
-from app.collector.single_instance import (  # noqa: E402
+from app.collector.single_instance import (
     SingleInstanceError,
     acquire_single_instance,
     clear_collector_status,
@@ -104,11 +103,7 @@ class _ThrottledTee(_Tee):
     def write(self, s):
         line = s.rstrip("\r\n")
         now = time.monotonic()
-        if (
-            line
-            and line == self._last_line
-            and (now - self._last_written) < self.THROTTLE_SECONDS
-        ):
+        if line and line == self._last_line and (now - self._last_written) < self.THROTTLE_SECONDS:
             return
         if line:
             self._last_line = line
@@ -165,9 +160,7 @@ async def _status_writer(collector, privilege_error):
                     "channels": stats.get("channels"),
                     "security_log_accessible": privilege_error is None,
                     "privilege_error": privilege_error,
-                    "message": (
-                        PRIVILEGE_ERROR_MESSAGE if privilege_error else None
-                    ),
+                    "message": (PRIVILEGE_ERROR_MESSAGE if privilege_error else None),
                 }
             )
         except Exception as exc:
@@ -232,7 +225,7 @@ def run_standalone(stop_event=None):
             threading.Thread(target=_watcher, daemon=True).start()
         else:
             # Foreground path: handle Ctrl+C / SIGTERM.
-            def _handle_signal(signum, frame):  # noqa: ARG001
+            def _handle_signal(signum, frame):
                 print(f"[Collector] Signal {signum} received - shutting down.")
                 collector.stop()
 

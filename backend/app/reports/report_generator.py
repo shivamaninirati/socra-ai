@@ -1,6 +1,6 @@
+import uuid
 from collections import Counter
 from datetime import datetime
-import uuid
 
 # Canonical severity order — matches the unified registry.
 SEVERITY_ORDER = ["Informational", "Low", "Medium", "High", "Critical"]
@@ -15,7 +15,6 @@ RISK_BY_SEVERITY = {
 
 
 class ReportGenerator:
-
     def generate(
         self,
         events,
@@ -67,7 +66,6 @@ class ReportGenerator:
 
         highest_severity = "Informational"
         primary_detection = None
-        primary_event = None
 
         for item in events:
             event = item.get("event", {}) or {}
@@ -78,9 +76,7 @@ class ReportGenerator:
             process = event.get("process_name")
             event_id = event.get("event_id")
 
-            severity = self._canonical_severity(
-                detection.get("severity", "Informational")
-            )
+            severity = self._canonical_severity(detection.get("severity", "Informational"))
 
             mitre = detection.get("mitre")
             if isinstance(mitre, list):
@@ -110,7 +106,6 @@ class ReportGenerator:
             if SEVERITY_ORDER.index(severity) > SEVERITY_ORDER.index(highest_severity):
                 highest_severity = severity
                 primary_detection = detection.get("detection")
-                primary_event = item
 
             mitre_id = mitre.get("id") if isinstance(mitre, dict) else None
             if mitre_id and mitre_id not in ("N/A", "Unknown"):
@@ -129,32 +124,36 @@ class ReportGenerator:
             if isinstance(hashes, list):
                 ioc_hashes.update(str(x) for x in hashes if x)
 
-            detections.append({
-                "time": event.get("time"),
-                "host": host,
-                "user": user,
-                "event_id": event_id,
-                "process": process,
-                "detection": detection.get("detection"),
-                "severity": severity,
-                "description": detection.get("description"),
-                "mitre": mitre,
-                "recommendation": detection.get("recommendation"),
-                "ioc": {
-                    "ips": sorted(ips) if isinstance(ips, list) else [],
-                    "hashes": sorted(hashes) if isinstance(hashes, list) else [],
-                },
-            })
+            detections.append(
+                {
+                    "time": event.get("time"),
+                    "host": host,
+                    "user": user,
+                    "event_id": event_id,
+                    "process": process,
+                    "detection": detection.get("detection"),
+                    "severity": severity,
+                    "description": detection.get("description"),
+                    "mitre": mitre,
+                    "recommendation": detection.get("recommendation"),
+                    "ioc": {
+                        "ips": sorted(ips) if isinstance(ips, list) else [],
+                        "hashes": sorted(hashes) if isinstance(hashes, list) else [],
+                    },
+                }
+            )
 
-            timeline.append({
-                "time": event.get("time"),
-                "host": host,
-                "user": user,
-                "event_id": event_id,
-                "process": process,
-                "severity": severity,
-                "detection": detection.get("detection"),
-            })
+            timeline.append(
+                {
+                    "time": event.get("time"),
+                    "host": host,
+                    "user": user,
+                    "event_id": event_id,
+                    "process": process,
+                    "severity": severity,
+                    "detection": detection.get("detection"),
+                }
+            )
 
         timeline.sort(key=lambda x: x.get("time") or "")
         detections.sort(key=lambda x: x.get("time") or "")
@@ -247,9 +246,7 @@ class ReportGenerator:
                 "updated_at": investigation.get("updated_at"),
             }
             # If the investigation is closed/resolved, its notes inform the verdict.
-            report["final_verdict"]["status"] = (
-                investigation.get("status") or threat_level
-            )
+            report["final_verdict"]["status"] = investigation.get("status") or threat_level
             report["executive_summary"]["risk_score"] = (
                 investigation.get("risk_score")
                 if isinstance(investigation.get("risk_score"), (int, float))
@@ -261,11 +258,12 @@ class ReportGenerator:
                 else risk_score
             )
 
-        # Real AI findings (Ollama) when available.
+        # Evidence-based provider or deterministic local findings when available.
         if ai_findings and isinstance(ai_findings, dict):
             report["ai_findings"] = {
                 "provider": ai_findings.get("provider"),
                 "model": ai_findings.get("model"),
+                "mode": ai_findings.get("mode") or "provider",
                 "analysis": ai_findings.get("analysis"),
             }
 
@@ -318,7 +316,11 @@ class ReportGenerator:
     def _verdict_summary(severity, risk_score, total_events, investigation):
         if investigation:
             notes = investigation.get("notes") or []
-            note_text = f" Latest notes: {' | '.join(str(n.get('note', '')) for n in notes)}." if notes else ""
+            note_text = (
+                f" Latest notes: {' | '.join(str(n.get('note', '')) for n in notes)}."
+                if notes
+                else ""
+            )
             return (
                 f"SOCRA AI analyzed {total_events} persisted security event(s) tied to "
                 f"investigation {investigation.get('id')}. Status: {investigation.get('status')}. "

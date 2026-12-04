@@ -1,19 +1,17 @@
 import { lazy, Suspense, useState, useEffect, useCallback } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
-import MainLayout from "./layouts/MainLayout";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Loading from "./components/ui/Loading";
 import api from "./services/api";
 
-// Auth pages
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import VerifyEmail from "./pages/VerifyEmail";
-import ForgotPassword from "./pages/ForgotPassword";
-import ResetPassword from "./pages/ResetPassword";
-
-// Lazy-loaded application pages
+// Route modules are loaded only when visited to keep the startup bundle small.
+const MainLayout = lazy(() => import("./layouts/MainLayout"));
+const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
+const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Alerts = lazy(() => import("./pages/Alerts"));
 const EnterpriseSearchResults = lazy(
@@ -77,17 +75,6 @@ function InitGate({ children }) {
     };
   }, []);
 
-  // Reveal the app after initialization and initial route loading.
-  useEffect(() => {
-    if (!ready || !childrenReady) return;
-
-    const timer = setTimeout(() => {
-      setShowLoading(false);
-    }, 1400);
-
-    return () => clearTimeout(timer);
-  }, [ready, childrenReady]);
-
   const handleLoadingComplete = useCallback(() => {
     setShowLoading(false);
   }, []);
@@ -100,7 +87,7 @@ function InitGate({ children }) {
     <>
       {showLoading && (
         <Loading
-          ready={ready}
+          ready={ready && childrenReady}
           onComplete={handleLoadingComplete}
         />
       )}
@@ -114,11 +101,7 @@ function InitGate({ children }) {
         }}
       >
         <Suspense
-          fallback={
-            <div className="flex min-h-screen items-center justify-center bg-slate-950">
-              <div className="h-7 w-7 animate-spin rounded-full border-2 border-slate-600 border-t-slate-200" />
-            </div>
-          }
+          fallback={<Loading />}
         >
           <SuspenseSentinel onResolved={handleChildrenResolved} />
           {children}

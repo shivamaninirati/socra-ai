@@ -1,21 +1,21 @@
-
 """
 Stabilization Test Suite
 Verifies all requirements for production readiness
 """
-import time
+
 import threading
+
 from app.storage.sqlite_storage import sqlite_storage
 from app.storage.storage_manager import storage_manager
-from app.collector.collector_service import collector
+
 
 def test_1_database_locks_eliminated():
     """Test that concurrent writes don't cause locking errors"""
     print("\n=== Test 1: Concurrent Write Test (Database Lock Prevention) ===")
-    
+
     errors = 0
     threads = []
-    
+
     def simulate_collector_write(thread_id):
         nonlocal errors
         for i in range(50):
@@ -30,50 +30,49 @@ def test_1_database_locks_eliminated():
                         "host": "TEST-PC-01",
                         "source": "WinEventLog",
                         "provider": "Microsoft-Windows-Security-Auditing",
-                        "process_name": "test.exe"
+                        "process_name": "test.exe",
                     },
-                    "detection": {
-                        "severity": "Low",
-                        "mitre": None
-                    }
+                    "detection": {"severity": "Low", "mitre": None},
                 }
                 sqlite_storage.save_event(test_event)
             except Exception as e:
                 print(f"Thread {thread_id} write {i} failed: {e}")
                 errors += 1
-    
+
     # Start 10 concurrent threads to simulate load
     for t in range(10):
         thread = threading.Thread(target=simulate_collector_write, args=(t,))
         threads.append(thread)
         thread.start()
-    
+
     # Wait for all threads to complete
     for t in threads:
         t.join()
-    
+
     print(f"Concurrent writes completed. Errors: {errors}")
     assert errors == 0, "Database lock errors still occurring!"
     print("PASS: No database locked errors during concurrent writes")
 
+
 def test_2_startup_restoration():
     """Verify today's events are restored on startup"""
     print("\n=== Test 2: Startup Event Restoration ===")
-    
+
     # Count events in database
     db_count = sqlite_storage.count()
     print(f"Total events in database: {db_count}")
-    
+
     # Count events restored to live store
     live_count = storage_manager.live_count()
     print(f"Events restored to live store: {live_count}")
-    
+
     # Get today's events from database
     todays_events = sqlite_storage.get_todays_events()
     print(f"Today's events in database: {len(todays_events)}")
-    
+
     assert live_count >= len(todays_events), "Not all today's events were restored!"
     print(f"PASS: {len(todays_events)} of today's events restored successfully")
+
 
 def test_3_duplicate_protection():
     """Verify duplicate events are blocked"""
@@ -91,12 +90,9 @@ def test_3_duplicate_protection():
             "host": "STAB-TEST-PC-01",
             "source": "WinEventLog",
             "provider": "Microsoft-Windows-Security-Auditing",
-            "process_name": "test.exe"
+            "process_name": "test.exe",
         },
-        "detection": {
-            "severity": "Low",
-            "mitre": None
-        }
+        "detection": {"severity": "Low", "mitre": None},
     }
 
     sqlite_storage.save_event(test_event)
@@ -115,6 +111,7 @@ def test_3_duplicate_protection():
     assert rows_after_first == 1, "First save did not persist the event!"
     assert rows_after_duplicate == 1, "Duplicate event was not blocked!"
     print("PASS: Duplicate events are correctly prevented")
+
 
 def test_4_collector_resumability():
     """Verify collector saves and loads state correctly"""
@@ -144,18 +141,19 @@ def test_4_collector_resumability():
         )
         sqlite_storage.flush()
 
+
 def run_all_tests():
     """Run all stabilization tests"""
     print("=" * 70)
     print("SOCRA AI - STABILIZATION TEST SUITE")
     print("=" * 70)
-    
+
     try:
         test_1_database_locks_eliminated()
         test_2_startup_restoration()
         test_3_duplicate_protection()
         test_4_collector_resumability()
-        
+
         print("\n" + "=" * 70)
         print("ALL TESTS PASSED! System is stabilized and production-ready.")
         print("=" * 70)
@@ -165,11 +163,13 @@ def run_all_tests():
         print("PASS: Duplicate protection working")
         print("PASS: Collector resumability functional")
         print("PASS: Dashboard will return HTTP 200 after every restart")
-        
+
     except Exception as e:
         print(f"\nFAIL: {e}")
         import traceback
+
         traceback.print_exc()
+
 
 if __name__ == "__main__":
     run_all_tests()

@@ -44,6 +44,16 @@ function downloadJSON(data, filename) {
 
 }
 
+function cleanEntry(entry) {
+  if (!entry || typeof entry !== 'string') return null;
+  const invalidPatterns = ['<?xml', '<Task', '<RegistrationInfo', '<Triggers', '<Settings', '<Actions', 'xmlns=', 'version="1.2"', 'encoding="UTF'];
+  const trimmed = entry.trim();
+  if (trimmed.length > 100 || invalidPatterns.some(p => trimmed.includes(p))) {
+    return null;
+  }
+  return trimmed;
+}
+
 function downloadIOC(data, filename) {
 
   let ioc = `# SOCRA AI IOC Export\n`;
@@ -535,7 +545,7 @@ function Reports() {
 
             }`}
 
-            title="Include AI findings (Ollama) when available"
+            title="Include local deterministic analysis, enhanced by Ollama when available"
 
           >
 
@@ -733,12 +743,15 @@ function Reports() {
                   <span className="text-xs text-slate-400 pt-0.5">Affected Users</span>
 
                   <div className="min-w-0 text-xs font-semibold text-slate-200 break-words">
-                    {(stats.unique_users || []).length
-                      ? <div className="flex flex-wrap gap-1.5">
-                          {stats.unique_users.slice(0, expandedLists.users ? stats.unique_users.length : 4).map((user, index) => <span key={`${user}-${index}`} title={user} className="max-w-full break-all rounded-md border border-slate-700/70 bg-slate-800/70 px-2 py-1">{user}</span>)}
-                          {stats.unique_users.length > 4 && <button type="button" onClick={() => setExpandedLists((prev) => ({ ...prev, users: !prev.users }))} aria-expanded={expandedLists.users} className="rounded-md border border-slate-700/70 bg-slate-800 px-2 py-1 text-slate-300 transition hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-500/40">{expandedLists.users ? "Show less" : `+${stats.unique_users.length - 4} more`}</button>}
-                        </div>
-                      : "None"}
+                    {(() => {
+                      const cleanUsers = (stats.unique_users || []).map(cleanEntry).filter(Boolean);
+                      return cleanUsers.length
+                        ? <div className="flex flex-wrap gap-1.5">
+                            {cleanUsers.slice(0, expandedLists.users ? cleanUsers.length : 4).map((user, index) => <span key={`${user}-${index}`} title={user} className="max-w-full break-all rounded-md border border-slate-700/70 bg-slate-800/70 px-2 py-1">{user}</span>)}
+                            {cleanUsers.length > 4 && <button type="button" onClick={() => setExpandedLists((prev) => ({ ...prev, users: !prev.users }))} aria-expanded={expandedLists.users} className="rounded-md border border-slate-700/70 bg-slate-800 px-2 py-1 text-slate-300 transition hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-500/40">{expandedLists.users ? "Show less" : `+${cleanUsers.length - 4} more`}</button>}
+                          </div>
+                        : "None";
+                    })()}
                   </div>
 
                 </div>
@@ -761,10 +774,15 @@ function Reports() {
                   <span className="text-xs text-slate-400 pt-0.5">Involved Processes</span>
 
                   <div className="min-w-0 flex flex-wrap gap-1.5 text-xs font-semibold text-slate-200">
-                    {(stats.unique_processes || []).length
-                      ? stats.unique_processes.slice(0, expandedLists.processes ? stats.unique_processes.length : 4).map((process, index) => <span key={`${process}-${index}`} title={process} className="max-w-full break-all rounded-md border border-slate-700/70 bg-slate-800/70 px-2 py-1">{process}</span>)
-                      : "None"}
-                    {stats.unique_processes?.length > 4 && <button type="button" onClick={() => setExpandedLists((prev) => ({ ...prev, processes: !prev.processes }))} aria-expanded={expandedLists.processes} className="rounded-md border border-slate-700/70 bg-slate-800 px-2 py-1 text-slate-300 transition hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-500/40">{expandedLists.processes ? "Show less" : `+${stats.unique_processes.length - 4} more`}</button>}
+                    {(() => {
+                      const cleanProcesses = (stats.unique_processes || []).map(cleanEntry).filter(Boolean);
+                      return cleanProcesses.length
+                        ? <div className="flex flex-wrap gap-1.5">
+                            {cleanProcesses.slice(0, expandedLists.processes ? cleanProcesses.length : 4).map((process, index) => <span key={`${process}-${index}`} title={process} className="max-w-full break-all rounded-md border border-slate-700/70 bg-slate-800/70 px-2 py-1">{process}</span>)}
+                            {cleanProcesses.length > 4 && <button type="button" onClick={() => setExpandedLists((prev) => ({ ...prev, processes: !prev.processes }))} aria-expanded={expandedLists.processes} className="rounded-md border border-slate-700/70 bg-slate-800 px-2 py-1 text-slate-300 transition hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-500/40">{expandedLists.processes ? "Show less" : `+${cleanProcesses.length - 4} more`}</button>}
+                          </div>
+                        : "None";
+                    })()}
                   </div>
 
                 </div>
@@ -959,9 +977,13 @@ function Reports() {
 
               <Brain size={16} className="text-purple-400 shrink-0" />
 
-              <h2 className="text-sm font-bold text-slate-200 tracking-wide">AI Findings</h2>
+              <h2 className="text-sm font-bold text-slate-200 tracking-wide">SOC Analysis Findings</h2>
 
-              <span className="ml-auto text-[10px] text-slate-500">{aiFindings.provider} · {aiFindings.model}</span>
+              <span className="ml-auto text-[10px] text-slate-500">
+                {aiFindings.mode === "offline_deterministic"
+                  ? "Deterministic local rules"
+                  : `${aiFindings.provider}${aiFindings.model ? ` · ${aiFindings.model}` : ""}`}
+              </span>
 
             </div>
 

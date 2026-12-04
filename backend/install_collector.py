@@ -31,7 +31,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.collector.single_instance import (  # noqa: E402
+from app.collector.single_instance import (
     external_collector_running,
     read_collector_status,
 )
@@ -56,13 +56,17 @@ def _service_script():
 # Scheduled task (safest)
 # ---------------------------------------------------------------------------
 
+
 def build_task_xml():
     """Task Scheduler XML: logon-triggered task running the standalone runner
     with a single-instance policy (IgnoreNew) so task-level re-triggers never
     spawn a second collector."""
-    user = "\\".join(
-        part for part in (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME")) if part
-    ) or "INTERACTIVE"
+    user = (
+        "\\".join(
+            part for part in (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME")) if part
+        )
+        or "INTERACTIVE"
+    )
     python = _python_exe()
     runner = _runner_script()
     return f"""<?xml version="1.0" encoding="UTF-16"?>
@@ -124,8 +128,10 @@ def install_task(dry_run=False):
         print("[install] Task registration failed.")
         return 1
     print("[install] Scheduled task installed. It will run", _runner_script())
-    print("[install] (It starts at next logon - or start it now with "
-          f"'schtasks /run /tn {TASK_NAME}'.)")
+    print(
+        "[install] (It starts at next logon - or start it now with "
+        f"'schtasks /run /tn {TASK_NAME}'.)"
+    )
     return 0
 
 
@@ -145,6 +151,7 @@ def remove_task(dry_run=False):
 # ---------------------------------------------------------------------------
 # Windows service (admin)
 # ---------------------------------------------------------------------------
+
 
 def install_service(dry_run=False):
     if dry_run:
@@ -172,8 +179,7 @@ def install_service(dry_run=False):
 
 def remove_service(dry_run=False):
     if dry_run:
-        print("[install] Dry run - would execute: "
-              f"{sys.executable} {_service_script()} remove")
+        print(f"[install] Dry run - would execute: {sys.executable} {_service_script()} remove")
         return 0
     cmd = [sys.executable, str(_service_script()), "remove"]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -190,6 +196,7 @@ def remove_service(dry_run=False):
 # Status
 # ---------------------------------------------------------------------------
 
+
 def status():
     print("SOCRA AI collector status")
     print("=" * 40)
@@ -202,10 +209,19 @@ def status():
     info = read_collector_status()
     if info:
         for key in (
-            "pid", "running", "uptime", "total_collected", "total_processed",
-            "total_failed", "live_events", "history_events",
-            "security_log_accessible", "privilege_error", "message",
-            "last_error", "updated_at",
+            "pid",
+            "running",
+            "uptime",
+            "total_collected",
+            "total_processed",
+            "total_failed",
+            "live_events",
+            "history_events",
+            "security_log_accessible",
+            "privilege_error",
+            "message",
+            "last_error",
+            "updated_at",
         ):
             value = info.get(key)
             if value not in (None, "", False):
@@ -216,8 +232,9 @@ def status():
         capture_output=True,
         text=True,
     )
-    print(f"Scheduled task '{TASK_NAME}':",
-          "installed" if task.returncode == 0 else "not installed")
+    print(
+        f"Scheduled task '{TASK_NAME}':", "installed" if task.returncode == 0 else "not installed"
+    )
 
     service = subprocess.run(
         ["sc", "query", SERVICE_NAME],
@@ -229,8 +246,7 @@ def status():
         for line in service.stdout.splitlines():
             if "STATE" in line:
                 state = line.split(":", 1)[-1].strip()
-    print(f"Windows service '{SERVICE_NAME}':",
-          state if state else "not installed")
+    print(f"Windows service '{SERVICE_NAME}':", state if state else "not installed")
     return 0
 
 

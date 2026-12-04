@@ -11,6 +11,8 @@ function ProtectedRoute({ children }) {
 
         if (!token) {
             console.log("[AUTH_INITIALIZATION] No token — user must log in");
+            // Intentional initialization state transition after reading browser storage.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setIsAuthenticated(false);
             return;
         }

@@ -19,11 +19,11 @@ Steps covered (as required by the task):
 
 Test rows use a unique host marker and are cleaned up afterwards.
 """
+
 import json
 import sqlite3
-import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt
 
@@ -53,8 +53,7 @@ def fresh_read(alert_id):
     conn = sqlite3.connect(sqlite_storage.db_path, timeout=30)
     try:
         row = conn.execute(
-            "SELECT id, status, status_changed_by, status_changed_at "
-            "FROM events WHERE id = ?",
+            "SELECT id, status, status_changed_by, status_changed_at FROM events WHERE id = ?",
             (alert_id,),
         ).fetchone()
         return row
@@ -82,9 +81,16 @@ def make_event(record_number, event_id="4688", sev="High"):
             "severity": sev,
             "detection": "Suspicious PowerShell",
             "description": "Encoded PowerShell command detected.",
-            "mitre": {"id": "T1059.001", "technique": "PowerShell", "tactic": "Execution"},
+            "mitre": {
+                "id": "T1059.001",
+                "technique": "PowerShell",
+                "tactic": "Execution",
+            },
         },
-        "ioc": {"ips": ["198.51.100.7"], "hashes": ["0123456789abcdef0123456789abcdef"]},
+        "ioc": {
+            "ips": ["198.51.100.7"],
+            "hashes": ["0123456789abcdef0123456789abcdef"],
+        },
         "metadata": {
             "fingerprint": f"status-fp-{record_number}",
             "risk_score": 80,
@@ -124,7 +130,8 @@ def test_storage_persistence_and_filter():
             record_out = sqlite_storage.update_alert_status(alert_ids[target], status, "analyst")
             record(
                 f"Set '{target}' -> '{status}' via writer thread",
-                record_out is not None and record_out["status"] == status
+                record_out is not None
+                and record_out["status"] == status
                 and record_out["changed_by"] == "analyst",
                 json.dumps(record_out),
             )
@@ -145,14 +152,14 @@ def test_storage_persistence_and_filter():
     for status in STATUSES:
         qresult = sqlite_storage.query_events({"status": status, "host": HOST_MARKER, "limit": 100})
         matched = [
-            r for r in qresult["results"]
+            r
+            for r in qresult["results"]
             if (r.get("metadata", {}) or {}).get("fingerprint", "").startswith("status-fp-")
         ]
         record(
             f"Status filter '{status}' returns only matching alerts",
-            len(matched) == 1 and all(
-                (r.get("event", {}) or {}).get("status") == status for r in matched
-            ),
+            len(matched) == 1
+            and all((r.get("event", {}) or {}).get("status") == status for r in matched),
             f"matched={len(matched)} expected=1",
         )
 
@@ -160,8 +167,7 @@ def test_storage_persistence_and_filter():
     qresult = sqlite_storage.query_events({"host": HOST_MARKER, "limit": 100})
     seen = {r["_id"]: r for r in qresult["results"]}
     all_ok = all(
-        seen.get(alert_ids[s], {}).get("event", {}).get("status") == s
-        for s in STATUSES
+        seen.get(alert_ids[s], {}).get("event", {}).get("status") == s for s in STATUSES
     ) and all(seen.get(alert_ids[s], {}).get("_id") == alert_ids[s] for s in STATUSES)
     record("query_events attaches _id + persisted status to every row", all_ok)
 
@@ -169,8 +175,7 @@ def test_storage_persistence_and_filter():
     sresult = sqlite_storage.search_events("host = ? COLLATE NOCASE", [HOST_MARKER], limit=100)
     sseen = {r["_id"]: r for r in sresult["results"]}
     search_ok = all(
-        sseen.get(alert_ids[s], {}).get("event", {}).get("status") == s
-        for s in STATUSES
+        sseen.get(alert_ids[s], {}).get("event", {}).get("status") == s for s in STATUSES
     )
     record("search_events attaches _id + persisted status", search_ok)
 
@@ -178,10 +183,12 @@ def test_storage_persistence_and_filter():
     after_rows = sqlite_storage.get_events_after_id(alert_ids["New"] - 1, limit=100)
     fseen = {r[0]: r[1] for r in after_rows}
     forward_ok = all(
-        fseen.get(alert_ids[s], {}).get("event", {}).get("status") == s
-        for s in STATUSES
+        fseen.get(alert_ids[s], {}).get("event", {}).get("status") == s for s in STATUSES
     )
-    record("get_events_after_id attaches _id + persisted status (live forwarder)", forward_ok)
+    record(
+        "get_events_after_id attaches _id + persisted status (live forwarder)",
+        forward_ok,
+    )
 
     # Real counts: every status has exactly one alert.
     counts = sqlite_storage.get_alert_status_counts()
@@ -207,13 +214,14 @@ def test_storage_persistence_and_filter():
 def test_api_endpoint():
     """Route-level: /alerts/status auth, validation, persistence, broadcast."""
     from fastapi.testclient import TestClient
+
     from main import app
 
     token = jwt.encode(
         {
             "sub": "analyst",
             "role": "analyst",
-            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+            "exp": datetime.now(UTC) + timedelta(minutes=5),
         },
         settings.SECRET_KEY,
         algorithm=settings.ALGORITHM,
@@ -224,8 +232,11 @@ def test_api_endpoint():
 
     # 1. Authentication required.
     resp = client.post("/alerts/status", json={"alert_id": 1, "status": "Resolved"})
-    record("POST /alerts/status rejects unauthenticated calls", resp.status_code == 401,
-           f"status={resp.status_code}")
+    record(
+        "POST /alerts/status rejects unauthenticated calls",
+        resp.status_code == 401,
+        f"status={resp.status_code}",
+    )
 
     # 2. Invalid status rejected.
     resp = client.post(
@@ -233,14 +244,18 @@ def test_api_endpoint():
         json={"alert_id": 1, "status": "Banana"},
         headers=headers,
     )
-    record("POST /alerts/status rejects invalid statuses",
-           resp.status_code == 200 and resp.json().get("success") is False,
-           json.dumps(resp.json()))
+    record(
+        "POST /alerts/status rejects invalid statuses",
+        resp.status_code == 200 and resp.json().get("success") is False,
+        json.dumps(resp.json()),
+    )
 
     # 3. Missing identity rejected.
     resp = client.post("/alerts/status", json={"status": "Resolved"}, headers=headers)
-    record("POST /alerts/status requires alert_id or fingerprint",
-           resp.json().get("success") is False)
+    record(
+        "POST /alerts/status requires alert_id or fingerprint",
+        resp.json().get("success") is False,
+    )
 
     # 4. Real update by alert_id persists + analyst recorded.
     rec = 922000
@@ -261,8 +276,10 @@ def test_api_endpoint():
         json.dumps(body),
     )
     row = fresh_read(alert_id)
-    record("API change survives restart (fresh connection)",
-           row is not None and row[1] == "Investigating" and row[2] == "analyst")
+    record(
+        "API change survives restart (fresh connection)",
+        row is not None and row[1] == "Investigating" and row[2] == "analyst",
+    )
 
     # 5. Update by fingerprint (live-envelope fallback) works too.
     resp = client.post(
@@ -299,6 +316,7 @@ def main():
         test_api_endpoint()
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         record("API endpoint tests", False, str(e))
 

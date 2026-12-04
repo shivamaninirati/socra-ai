@@ -1,11 +1,10 @@
-from datetime import datetime, timedelta
-import os
 import uuid
+from datetime import datetime, timedelta
 
-from app.services.event_processor import EventProcessor
-from app.storage.sqlite_storage import sqlite_storage
 from app.routes.logs import _normalize_stored_severity
 from app.routes.timeline import _build_timeline_entry
+from app.services.event_processor import EventProcessor
+from app.storage.sqlite_storage import sqlite_storage
 
 # Investigation lifecycle (Task 5)
 INVESTIGATION_STATUSES = ("New", "Investigating", "Contained", "Resolved", "Closed")
@@ -20,7 +19,6 @@ NOISE_PROCESSES = {"", "-", "N/A", "[System Process]"}
 
 
 class InvestigationService:
-
     def __init__(self):
         self.processor = EventProcessor()
 
@@ -70,7 +68,9 @@ class InvestigationService:
 
         detection_name = str(det.get("detection", "")).strip()
         if detection_name and detection_name.lower() not in (
-            "unknown", "no detection matched", "no detection rule matched.",
+            "unknown",
+            "no detection matched",
+            "no detection rule matched.",
         ):
             score += 10
 
@@ -104,9 +104,8 @@ class InvestigationService:
         e1 = item.get("event", {}) or {}
         e2 = (event.get("event") or {}) if isinstance(event, dict) else {}
         if e1.get("record_number") and e2.get("record_number"):
-            return (
-                e1.get("host") == e2.get("host")
-                and str(e1.get("record_number")) == str(e2.get("record_number"))
+            return e1.get("host") == e2.get("host") and str(e1.get("record_number")) == str(
+                e2.get("record_number")
             )
         return (
             e1.get("host") == e2.get("host")
@@ -217,13 +216,17 @@ class InvestigationService:
             return [root]
 
         if parent_process and parent_process not in NOISE_PROCESSES:
-            return [{
-                "name": parent_process,
-                "process_id": str(parent_process_id) if parent_process_id not in (None, "") else "",
-                "command_line": "",
-                "note": "Parent event not observed in the related-event window.",
-                "children": [current],
-            }]
+            return [
+                {
+                    "name": parent_process,
+                    "process_id": str(parent_process_id)
+                    if parent_process_id not in (None, "")
+                    else "",
+                    "command_line": "",
+                    "note": "Parent event not observed in the related-event window.",
+                    "children": [current],
+                }
+            ]
 
         return [current]
 
@@ -322,10 +325,12 @@ class InvestigationService:
         if not inv:
             return None
         notes = list(inv.get("notes") or [])
-        notes.append({
-            "time": datetime.utcnow().isoformat(timespec="seconds"),
-            "note": note,
-        })
+        notes.append(
+            {
+                "time": datetime.utcnow().isoformat(timespec="seconds"),
+                "note": note,
+            }
+        )
         inv["notes"] = notes
         inv["updated_at"] = datetime.utcnow().isoformat(timespec="seconds")
         sqlite_storage.save_investigation(inv)
@@ -341,9 +346,7 @@ class InvestigationService:
         related = self.related_events(event, window_minutes=window_minutes)
         inv["related_events"] = related
         inv["process_tree"] = self.process_tree(event, related)
-        inv["confidence"] = self._confidence(
-            event, inv.get("risk_score") or 0, len(related)
-        )
+        inv["confidence"] = self._confidence(event, inv.get("risk_score") or 0, len(related))
         inv["updated_at"] = datetime.utcnow().isoformat(timespec="seconds")
         sqlite_storage.save_investigation(inv)
         return inv

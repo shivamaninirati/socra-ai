@@ -2,7 +2,6 @@ from datetime import datetime
 
 
 class EventNormalizer:
-
     """
     Converts every log source into the SOCRA AI event format.
 
@@ -42,62 +41,44 @@ class EventNormalizer:
             "provider": event.get("provider", None),
             "level": event.get("level", None),
             # Always preserve the raw event
-            "raw": event
+            "raw": event,
         }
         # Remove any keys that were already in the input event to avoid duplicates
         # Merge all existing event fields into normalized_event - preserve everything!
         for key, value in event.items():
             if key not in normalized_event:
                 normalized_event[key] = value
-        
+
         return {
             "event": normalized_event,
             "detection": {
                 "severity": "Low",
                 "mitre": "Unknown",
                 "ioc": [],
-                "status": "New"
-            }
+                "status": "New",
+            },
         }
 
     def normalize_sysmon(self, event):
 
         return {
-
             "event": {
-
                 "source": "Sysmon",
-
                 "host": event.get("host") or event.get("computer", ""),
-
                 "channel": event.get("channel") or "Sysmon",
-
                 "event_id": event.get("event_id", ""),
-
                 "time": event.get("time", ""),
-
                 "process_name": event.get("image", ""),
-
                 "user": event.get("user", ""),
-
                 "ip": event.get("ip", ""),
-
-                "raw": event
-
+                "raw": event,
             },
-
             "detection": {
-
                 "severity": "Low",
-
                 "mitre": "Unknown",
-
                 "ioc": [],
-
-                "status": "New"
-
-            }
-
+                "status": "New",
+            },
         }
 
 

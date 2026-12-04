@@ -1,19 +1,18 @@
-from datetime import datetime
 import hashlib
+from datetime import datetime
 
-from app.parsers.windows_parser import WindowsLogParser
 from app.detection.windows_detection import WindowsDetection
-from app.severity.severity_engine import SeverityEngine
-from app.mitre.mitre_engine import MitreEngine
 from app.ioc.ioc_engine import IOCEngine
+from app.mitre.mitre_engine import MitreEngine
+from app.parsers.windows_parser import WindowsLogParser
 from app.registry.windows_event_registry import (
-    sanitize_process_name,
     normalize_process_id,
+    sanitize_process_name,
 )
+from app.severity.severity_engine import SeverityEngine
 
 
 class EventProcessor:
-
     def __init__(self):
 
         self.parser = WindowsLogParser()
@@ -33,19 +32,12 @@ class EventProcessor:
     def calculate_risk(self, severity):
 
         mapping = {
-
             "Critical": 95,
-
             "High": 80,
-
             "Medium": 60,
-
             "Low": 30,
-
             "Informational": 10,
-
-            "Unknown": 0
-
+            "Unknown": 0,
         }
 
         return mapping.get(severity, 0)
@@ -55,17 +47,13 @@ class EventProcessor:
     def generate_fingerprint(self, parsed):
 
         value = (
-
-            f"{parsed.get('host','')}"
-            f"{parsed.get('event_id','')}"
-            f"{parsed.get('time','')}"
-            f"{parsed.get('process_name','')}"
-
+            f"{parsed.get('host', '')}"
+            f"{parsed.get('event_id', '')}"
+            f"{parsed.get('time', '')}"
+            f"{parsed.get('process_name', '')}"
         )
 
-        return hashlib.sha256(
-            value.encode()
-        ).hexdigest()
+        return hashlib.sha256(value.encode()).hexdigest()
 
     # ----------------------------------------------------
 
@@ -93,9 +81,7 @@ class EventProcessor:
             parsed.get("image", ""),
             parsed.get("process_name", ""),
         )
-        parsed["process_id"] = normalize_process_id(
-            parsed.get("process_id", "")
-        )
+        parsed["process_id"] = normalize_process_id(parsed.get("process_id", ""))
 
         # ==========================================
         # Detection
@@ -107,10 +93,7 @@ class EventProcessor:
         # Severity
         # ==========================================
 
-        severity = self.severity.calculate(
-            detection,
-            parsed.get("event_id")
-        )
+        severity = self.severity.calculate(detection, parsed.get("event_id"))
 
         detection["severity"] = severity
 
@@ -118,21 +101,13 @@ class EventProcessor:
         # MITRE
         # ==========================================
 
-        detection["mitre"] = self.mitre.map(
-            detection
-        )
+        detection["mitre"] = self.mitre.map(detection)
 
         # ==========================================
         # IOC Extraction
         # ==========================================
 
-        raw_text = event.get(
-
-            "message",
-
-            event.get("_raw", "")
-
-        )
+        raw_text = event.get("message", event.get("_raw", ""))
 
         iocs = self.ioc.extract(raw_text)
 
@@ -141,33 +116,12 @@ class EventProcessor:
         # ==========================================
 
         metadata = {
-
             "collector": "SOCRA Native Collector",
-
             "collector_version": "Phase-27",
-
             "processed_at": datetime.utcnow().isoformat(),
-
             "fingerprint": self.generate_fingerprint(parsed),
-
             "risk_score": self.calculate_risk(severity),
-
-            "pipeline": [
-
-                "Parser",
-
-                "Detection",
-
-                "Severity",
-
-                "MITRE",
-
-                "IOC",
-
-                "Storage"
-
-            ]
-
+            "pipeline": ["Parser", "Detection", "Severity", "MITRE", "IOC", "Storage"],
         }
 
         # ==========================================
@@ -175,13 +129,8 @@ class EventProcessor:
         # ==========================================
 
         return {
-
             "event": parsed,
-
             "detection": detection,
-
             "ioc": iocs,
-
-            "metadata": metadata
-
+            "metadata": metadata,
         }

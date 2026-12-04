@@ -9,8 +9,8 @@ and separate console/file outputs. All modules should use:
 """
 
 import logging
-import sys
 import os
+import sys
 from logging.handlers import RotatingFileHandler
 
 
@@ -91,6 +91,7 @@ def get_module_logger(module_name: str) -> logging.Logger:
 # Use lazy import to avoid circular dependency with config
 try:
     from app.core.config import settings
+
     logger = setup_logger(
         log_level=settings.LOG_LEVEL,
         log_file=settings.LOG_FILE,

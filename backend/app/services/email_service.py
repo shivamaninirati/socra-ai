@@ -3,17 +3,15 @@ SOCRA AI — Email Service
 
 Handles sending emails via SMTP for OTP verification and password resets.
 Uses environment variables for SMTP configuration (never hardcodes credentials).
+When SMTP is unavailable, delivery fails closed and no message or OTP is persisted.
 """
 
 import os
 import smtplib
-from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 # Route through the SOCRA logger tree (console + rotating file handlers).
-# Plain logging.getLogger(__name__) would target the bare root logger, which
-# has no INFO handler under uvicorn - silently dropping the dev-mode OTP
-# email bodies that make local registration usable without SMTP.
 from app.core.logger import get_module_logger
 
 logger = get_module_logger("services.email_service")
@@ -33,10 +31,12 @@ class EmailService:
     def _send_email(self, to_email: str, subject: str, html_body: str) -> bool:
         """Send an email via SMTP. Returns True on success."""
         if not self.smtp_username or not self.smtp_password:
-            logger.warning("[EmailService] SMTP not configured - email not sent to %s", to_email)
-            # In development, log the email content instead of sending
-            logger.info("[EmailService] Subject: %s\nBody: %s", subject, html_body)
-            return True  # Return True in dev mode to not block registration
+            logger.warning(
+                "[EmailService] SMTP is not configured; email delivery skipped for %s. "
+                "Configure SMTP before using verification, reset, or MFA flows.",
+                to_email,
+            )
+            return False
 
         try:
             msg = MIMEMultipart("alternative")
@@ -143,6 +143,19 @@ class EmailService:
             </div>
         </body>
         </html>
+        """
+        return self._send_email(email, subject, html_body)
+
+    def send_admin_mfa_otp(self, email: str, otp: str) -> bool:
+        """Send a short-lived administrator sign-in verification code."""
+        subject = "SOCRA AI administrator sign-in code"
+        html_body = f"""
+        <html><body style="font-family:Segoe UI,Arial,sans-serif;background:#0f172a;color:#e2e8f0;padding:32px">
+          <h2>SOCRA AI administrator sign-in</h2>
+          <p>Use this one-time code to finish signing in. It expires in 10 minutes.</p>
+          <p style="font-size:28px;font-weight:bold;letter-spacing:8px">{otp}</p>
+          <p>If you did not request this code, secure your account immediately.</p>
+        </body></html>
         """
         return self._send_email(email, subject, html_body)
 

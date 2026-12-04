@@ -1,10 +1,11 @@
 import html
 import re
-import xml.etree.ElementTree as ET
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 
 class WindowsLogParser:
-
     EMPTY_VALUES = {
         "",
         "-",
@@ -20,84 +21,128 @@ class WindowsLogParser:
 
     FIELD_ALIASES = {
         "event_id": [
-            "event_id", "event_code", "eventcode", "EventCode", "EventID",
-            "EventIdentifier", "EventId"
+            "event_id",
+            "event_code",
+            "eventcode",
+            "EventCode",
+            "EventID",
+            "EventIdentifier",
+            "EventId",
         ],
         "provider": [
-            "provider", "provider_name", "ProviderName", "SourceName",
-            "source_name", "Provider"
+            "provider",
+            "provider_name",
+            "ProviderName",
+            "SourceName",
+            "source_name",
+            "Provider",
         ],
         "user": [
-            "user", "username", "account_name", "AccountName",
-            "TargetUserName", "SubjectUserName", "User", "TargetAccount"
+            "user",
+            "username",
+            "account_name",
+            "AccountName",
+            "TargetUserName",
+            "SubjectUserName",
+            "User",
+            "TargetAccount",
         ],
         "domain": [
-            "domain", "account_domain", "AccountDomain", "TargetDomainName",
-            "SubjectDomainName", "TargetDomain", "Domain"
+            "domain",
+            "account_domain",
+            "AccountDomain",
+            "TargetDomainName",
+            "SubjectDomainName",
+            "TargetDomain",
+            "Domain",
         ],
         "image": [
-            "image", "process_name", "process", "Image", "NewProcessName",
-            "ProcessName", "ApplicationName", "Application", "TargetImage",
-            "SourceImage", "ServiceFileName", "ImagePath", "TargetProcessName"
+            "image",
+            "process_name",
+            "process",
+            "Image",
+            "NewProcessName",
+            "ProcessName",
+            "ApplicationName",
+            "Application",
+            "TargetImage",
+            "SourceImage",
+            "ServiceFileName",
+            "ImagePath",
+            "TargetProcessName",
         ],
         "parent_image": [
-            "parent_image", "parent_process", "ParentImage",
-            "ParentProcessName", "CreatorProcessName", "Creator_Process_Name",
-            "ParentImagePath"
+            "parent_image",
+            "parent_process",
+            "ParentImage",
+            "ParentProcessName",
+            "CreatorProcessName",
+            "Creator_Process_Name",
+            "ParentImagePath",
         ],
         "command_line": [
-            "command_line", "CommandLine", "process_command_line",
-            "ProcessCommandLine", "NewProcessCommandLine"
+            "command_line",
+            "CommandLine",
+            "process_command_line",
+            "ProcessCommandLine",
+            "NewProcessCommandLine",
         ],
         "process_id": [
-            "process_id", "ProcessId", "ProcessID", "NewProcessId",
-            "NewProcessID", "SourceProcessId", "TargetProcessId",
-            "ClientProcessId", "ProcessIdentifier"
+            "process_id",
+            "ProcessId",
+            "ProcessID",
+            "NewProcessId",
+            "NewProcessID",
+            "SourceProcessId",
+            "TargetProcessId",
+            "ClientProcessId",
+            "ProcessIdentifier",
         ],
         "parent_process_id": [
-            "parent_process_id", "ParentProcessId", "ParentProcessID",
-            "CreatorProcessId", "CreatorProcessID", "Creator_Process_Id",
-            "ParentProcessIdentifier"
+            "parent_process_id",
+            "ParentProcessId",
+            "ParentProcessID",
+            "CreatorProcessId",
+            "CreatorProcessID",
+            "Creator_Process_Id",
+            "ParentProcessIdentifier",
         ],
-        "integrity_level": [
-            "integrity_level", "IntegrityLevel", "MandatoryLabel"
-        ],
-        "hash": [
-            "hash", "hashes", "Hash", "Hashes"
-        ],
+        "integrity_level": ["integrity_level", "IntegrityLevel", "MandatoryLabel"],
+        "hash": ["hash", "hashes", "Hash", "Hashes"],
         "file_path": [
-            "file_path", "target_filename", "TargetFilename", "FileName",
-            "ObjectName", "TargetObject", "ImageLoaded"
+            "file_path",
+            "target_filename",
+            "TargetFilename",
+            "FileName",
+            "ObjectName",
+            "TargetObject",
+            "ImageLoaded",
         ],
-        "service_name": [
-            "service_name", "ServiceName", "Service"
-        ],
-        "task_name": [
-            "task_name", "TaskName"
-        ],
+        "service_name": ["service_name", "ServiceName", "Service"],
+        "task_name": ["task_name", "TaskName"],
         "ip_address": [
-            "ip_address", "source_ip", "SourceIp", "IpAddress", "ip",
-            "ClientAddress", "ClientIPAddress", "SourceAddress"
+            "ip_address",
+            "source_ip",
+            "SourceIp",
+            "IpAddress",
+            "ip",
+            "ClientAddress",
+            "ClientIPAddress",
+            "SourceAddress",
         ],
         "destination_ip": [
-            "destination_ip", "DestinationIp", "DestinationAddress",
-            "DestinationHostname", "DestinationHostName", "dest_ip"
+            "destination_ip",
+            "DestinationIp",
+            "DestinationAddress",
+            "DestinationHostname",
+            "DestinationHostName",
+            "dest_ip",
         ],
-        "destination_port": [
-            "destination_port", "DestinationPort", "dest_port"
-        ],
-        "source_port": [
-            "source_port", "SourcePort"
-        ],
-        "protocol": [
-            "protocol", "Protocol"
-        ],
-        "logon_type": [
-            "logon_type", "LogonType"
-        ],
-        "workstation": [
-            "workstation", "WorkstationName", "Workstation"
-        ],
+        "destination_port": ["destination_port", "DestinationPort", "dest_port"],
+        "source_port": ["source_port", "SourcePort"],
+        "protocol": ["protocol", "Protocol"],
+        "logon_type": ["logon_type", "LogonType"],
+        "workstation": ["workstation", "WorkstationName", "Workstation"],
     }
 
     FIELD_PATTERNS = {
@@ -247,11 +292,7 @@ class WindowsLogParser:
     def _extract(self, raw, field):
 
         for pattern in self.FIELD_PATTERNS.get(field, []):
-            match = re.search(
-                pattern,
-                raw or "",
-                re.MULTILINE | re.IGNORECASE
-            )
+            match = re.search(pattern, raw or "", re.MULTILINE | re.IGNORECASE)
 
             if match:
                 value = self._clean(match.group(1))
@@ -304,7 +345,7 @@ class WindowsLogParser:
 
         try:
             root = ET.fromstring(raw)
-        except ET.ParseError:
+        except (ET.ParseError, DefusedXmlException):
             return {}
 
         fields = {}
@@ -345,11 +386,7 @@ class WindowsLogParser:
             return event
 
         merged = discovered.copy()
-        merged.update({
-            key: value
-            for key, value in event.items()
-            if self._clean(value)
-        })
+        merged.update({key: value for key, value in event.items() if self._clean(value)})
 
         return merged
 
@@ -363,12 +400,10 @@ class WindowsLogParser:
         values = [self._clean(value) for value in strings]
 
         event_id = str(
-            self._field(event, "event_id")
-            or self._extract(self._raw_message(event), "event_id")
+            self._field(event, "event_id") or self._extract(self._raw_message(event), "event_id")
         ).strip()
 
         if event_id == "4688" and len(values) >= 9:
-
             fields = {
                 "SubjectUserName": values[1],
                 "SubjectDomainName": values[2],
@@ -384,11 +419,7 @@ class WindowsLogParser:
             if len(values) > 14:
                 fields["MandatoryLabel"] = values[14]
 
-            return {
-                key: value
-                for key, value in fields.items()
-                if value
-            }
+            return {key: value for key, value in fields.items() if value}
 
         return {}
 
@@ -418,11 +449,13 @@ class WindowsLogParser:
 
             if isinstance(raw, dict):
                 merged = raw.copy()
-                merged.update({
-                    key: value
-                    for key, value in normalized.items()
-                    if key != "raw" and value not in self.EMPTY_VALUES
-                })
+                merged.update(
+                    {
+                        key: value
+                        for key, value in normalized.items()
+                        if key != "raw" and value not in self.EMPTY_VALUES
+                    }
+                )
                 return merged
 
             return normalized
@@ -439,15 +472,9 @@ class WindowsLogParser:
             **event,
         }
 
-        event_id = (
-            self._field(event, "event_id")
-            or self._extract(raw, "event_id")
-        )
+        event_id = self._field(event, "event_id") or self._extract(raw, "event_id")
 
-        command_line = (
-            self._field(event, "command_line")
-            or self._extract(raw, "command_line")
-        )
+        command_line = self._field(event, "command_line") or self._extract(raw, "command_line")
 
         image = (
             self._field(event, "image")
@@ -457,153 +484,91 @@ class WindowsLogParser:
 
         process_name = self._basename(image)
 
-        parent_image = (
-            self._field(event, "parent_image")
-            or self._extract(raw, "parent_image")
-        )
+        parent_image = self._field(event, "parent_image") or self._extract(raw, "parent_image")
 
         host = self._first(event, ["computer", "host", "Computer", "hostname"])
 
         # Calculate process ID decimal values while preserving original hex
-        raw_process_id = self._field(event, "process_id") or self._extract(raw, "process_id") or self._first(event, ["NewProcessId", "ProcessId"])
+        raw_process_id = (
+            self._field(event, "process_id")
+            or self._extract(raw, "process_id")
+            or self._first(event, ["NewProcessId", "ProcessId"])
+        )
         process_id_decimal = None
         if raw_process_id and isinstance(raw_process_id, str) and raw_process_id.startswith("0x"):
             try:
                 process_id_decimal = int(raw_process_id, 16)
-            except:
+            except (TypeError, ValueError):
                 process_id_decimal = None
 
-        raw_parent_process_id = self._field(event, "parent_process_id") or self._extract(raw, "parent_process_id") or self._first(event, ["CreatorProcessId", "ParentProcessId"])
+        raw_parent_process_id = (
+            self._field(event, "parent_process_id")
+            or self._extract(raw, "parent_process_id")
+            or self._first(event, ["CreatorProcessId", "ParentProcessId"])
+        )
         parent_process_id_decimal = None
-        if raw_parent_process_id and isinstance(raw_parent_process_id, str) and raw_parent_process_id.startswith("0x"):
+        if (
+            raw_parent_process_id
+            and isinstance(raw_parent_process_id, str)
+            and raw_parent_process_id.startswith("0x")
+        ):
             try:
                 parent_process_id_decimal = int(raw_parent_process_id, 16)
-            except:
+            except (TypeError, ValueError):
                 parent_process_id_decimal = None
 
         return {
-
             "id": self._first(event, ["_socra_id", "id"]),
-
             "time": self._first(event, ["time", "_time", "timestamp", "TimeCreated"]),
-
             "host": host,
-
             "computer": host,
-
             "channel": self._first(event, ["channel", "source", "Channel"]),
-
             "source": self._first(event, ["source", "SourceName"]) or "Windows",
-
-            "provider": (
-                self._field(event, "provider")
-                or self._extract(raw, "provider")
-            ),
-
+            "provider": (self._field(event, "provider") or self._extract(raw, "provider")),
             "event_id": str(event_id).strip(),
-
             "event_type": self._first(event, ["event_type", "EventType"]),
-
             "category": self._first(event, ["category", "EventCategory"]),
-
             "record_number": self._first(event, ["record_number", "RecordNumber"]),
-
             "user": (
                 self._field(event, "user")
                 or self._extract(raw, "user")
                 or self._first(event, ["TargetUserName", "SubjectUserName", "User"])
             ),
-
-            "domain": (
-                self._field(event, "domain")
-                or self._extract(raw, "domain")
-            ),
-
+            "domain": (self._field(event, "domain") or self._extract(raw, "domain")),
             "process_name": process_name,
-
             "image": image,
-
             "parent_process": self._basename(parent_image),
-
             # Normalized alias so consumers (e.g. the Investigation drawer)
             # read one canonical name — kept separate from the parent PID.
             "parent_process_name": self._basename(parent_image),
-
             "parent_image": parent_image,
-
-            "command_line": (
-                command_line
-            ),
-
+            "command_line": (command_line),
             "process_id": raw_process_id,
             "process_id_decimal": process_id_decimal,
-
             "parent_process_id": raw_parent_process_id,
             "parent_process_id_decimal": parent_process_id_decimal,
-
             "integrity_level": (
-                self._field(event, "integrity_level")
-                or self._extract(raw, "integrity_level")
+                self._field(event, "integrity_level") or self._extract(raw, "integrity_level")
             ),
-
-            "hash": (
-                self._field(event, "hash")
-                or self._extract(raw, "hash")
-            ),
-
+            "hash": (self._field(event, "hash") or self._extract(raw, "hash")),
             "file_path": (
-                self._field(event, "file_path")
-                or self._extract(raw, "file_path")
-                or image
+                self._field(event, "file_path") or self._extract(raw, "file_path") or image
             ),
-
             "service_name": (
-                self._field(event, "service_name")
-                or self._extract(raw, "service_name")
+                self._field(event, "service_name") or self._extract(raw, "service_name")
             ),
-
-            "task_name": (
-                self._field(event, "task_name")
-                or self._extract(raw, "task_name")
-            ),
-
-            "ip_address": (
-                self._field(event, "ip_address")
-                or self._extract(raw, "ip_address")
-            ),
-
+            "task_name": (self._field(event, "task_name") or self._extract(raw, "task_name")),
+            "ip_address": (self._field(event, "ip_address") or self._extract(raw, "ip_address")),
             "destination_ip": (
-                self._field(event, "destination_ip")
-                or self._extract(raw, "destination_ip")
+                self._field(event, "destination_ip") or self._extract(raw, "destination_ip")
             ),
-
             "destination_port": (
-                self._field(event, "destination_port")
-                or self._extract(raw, "destination_port")
+                self._field(event, "destination_port") or self._extract(raw, "destination_port")
             ),
-
-            "source_port": (
-                self._field(event, "source_port")
-                or self._extract(raw, "source_port")
-            ),
-
-            "protocol": (
-                self._field(event, "protocol")
-                or self._extract(raw, "protocol")
-            ),
-
-            "logon_type": (
-                self._field(event, "logon_type")
-                or self._extract(raw, "logon_type")
-            ),
-
-            "workstation": (
-                self._field(event, "workstation")
-                or self._extract(raw, "workstation")
-            ),
-
+            "source_port": (self._field(event, "source_port") or self._extract(raw, "source_port")),
+            "protocol": (self._field(event, "protocol") or self._extract(raw, "protocol")),
+            "logon_type": (self._field(event, "logon_type") or self._extract(raw, "logon_type")),
+            "workstation": (self._field(event, "workstation") or self._extract(raw, "workstation")),
             "event_data": event.get("event_data", {}),
-
             "message": raw,
-
         }

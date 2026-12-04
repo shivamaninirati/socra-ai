@@ -22,8 +22,7 @@ can surface real collector telemetry (e.g. on ``/live/status``).
 import ctypes
 import json
 import os
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Session-local named mutex. A "Global\\" prefix would be visible across
@@ -102,8 +101,7 @@ def acquire_single_instance():
             data = json.loads(PID_FILE.read_text(encoding="utf-8"))
             if _pid_alive(data.get("pid")):
                 raise SingleInstanceError(
-                    "Another SOCRA AI collector is already running "
-                    f"(pid {data.get('pid')})."
+                    f"Another SOCRA AI collector is already running (pid {data.get('pid')})."
                 )
         except SingleInstanceError:
             raise
@@ -122,8 +120,7 @@ def acquire_single_instance():
             except Exception:
                 pass
             raise SingleInstanceError(
-                "Another SOCRA AI collector is already running (mutex "
-                f"'{MUTEX_NAME}' is held)."
+                f"Another SOCRA AI collector is already running (mutex '{MUTEX_NAME}' is held)."
             )
     except SingleInstanceError:
         raise
@@ -138,7 +135,7 @@ def acquire_single_instance():
                 {
                     "pid": os.getpid(),
                     "mutex": MUTEX_NAME,
-                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "started_at": datetime.now(UTC).isoformat(),
                 },
                 indent=2,
             ),
@@ -188,8 +185,7 @@ def read_collector_status():
                 if not alive:
                     data["running"] = False
                     data["message"] = (
-                        "Collector is not running (stale status from pid %s)."
-                        % data.get("pid")
+                        "Collector is not running (stale status from pid %s)." % data.get("pid")
                     )
                 return data
     except Exception:
@@ -201,7 +197,7 @@ def write_collector_status(payload):
     """Atomically persist a collector runtime status snapshot."""
     try:
         payload = dict(payload or {})
-        payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+        payload["updated_at"] = datetime.now(UTC).isoformat()
         payload["pid"] = os.getpid()
         STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATUS_FILE.with_suffix(".tmp")

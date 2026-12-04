@@ -1,169 +1,119 @@
 class MitreEngine:
-
     def __init__(self):
 
         self.technique_map = {
             "T1003": {
                 "technique": "OS Credential Dumping",
-                "tactic": "Credential Access"
+                "tactic": "Credential Access",
             },
-            "T1003.001": {
-                "technique": "LSASS Memory",
-                "tactic": "Credential Access"
-            },
+            "T1003.001": {"technique": "LSASS Memory", "tactic": "Credential Access"},
             "T1021.002": {
                 "technique": "SMB/Windows Admin Shares",
-                "tactic": "Lateral Movement"
+                "tactic": "Lateral Movement",
             },
             "T1047": {
                 "technique": "Windows Management Instrumentation",
-                "tactic": "Execution"
+                "tactic": "Execution",
             },
-            "T1053.005": {
-                "technique": "Scheduled Task",
-                "tactic": "Persistence"
-            },
+            "T1053.005": {"technique": "Scheduled Task", "tactic": "Persistence"},
             "T1059": {
                 "technique": "Command and Scripting Interpreter",
-                "tactic": "Execution"
+                "tactic": "Execution",
             },
-            "T1059.001": {
-                "technique": "PowerShell",
-                "tactic": "Execution"
-            },
-            "T1059.003": {
-                "technique": "Windows Command Shell",
-                "tactic": "Execution"
-            },
-            "T1078": {
-                "technique": "Valid Accounts",
-                "tactic": "Defense Evasion"
-            },
+            "T1059.001": {"technique": "PowerShell", "tactic": "Execution"},
+            "T1059.003": {"technique": "Windows Command Shell", "tactic": "Execution"},
+            "T1078": {"technique": "Valid Accounts", "tactic": "Defense Evasion"},
             "T1105": {
                 "technique": "Ingress Tool Transfer",
-                "tactic": "Command and Control"
+                "tactic": "Command and Control",
             },
-            "T1110": {
-                "technique": "Brute Force",
-                "tactic": "Credential Access"
-            },
-            "T1136": {
-                "technique": "Create Account",
-                "tactic": "Persistence"
-            },
-            "T1218.005": {
-                "technique": "Mshta",
-                "tactic": "Defense Evasion"
-            },
-            "T1218.010": {
-                "technique": "Regsvr32",
-                "tactic": "Defense Evasion"
-            },
-            "T1218.011": {
-                "technique": "RunDLL32",
-                "tactic": "Defense Evasion"
-            },
-            "T1543.003": {
-                "technique": "Windows Service",
-                "tactic": "Persistence"
-            },
+            "T1110": {"technique": "Brute Force", "tactic": "Credential Access"},
+            "T1136": {"technique": "Create Account", "tactic": "Persistence"},
+            "T1218.005": {"technique": "Mshta", "tactic": "Defense Evasion"},
+            "T1218.010": {"technique": "Regsvr32", "tactic": "Defense Evasion"},
+            "T1218.011": {"technique": "RunDLL32", "tactic": "Defense Evasion"},
+            "T1543.003": {"technique": "Windows Service", "tactic": "Persistence"},
         }
 
         self.mitre_map = {
-
             # Authentication
             "Failed Login": {
                 "id": "T1110",
                 "technique": "Brute Force",
-                "tactic": "Credential Access"
+                "tactic": "Credential Access",
             },
-
             "Failed Logon": {
                 "id": "T1110",
                 "technique": "Brute Force",
-                "tactic": "Credential Access"
+                "tactic": "Credential Access",
             },
-
             "Successful Login": {
                 "id": "T1078",
                 "technique": "Valid Accounts",
-                "tactic": "Defense Evasion"
+                "tactic": "Defense Evasion",
             },
-
             "Successful Logon": {
                 "id": "T1078",
                 "technique": "Valid Accounts",
-                "tactic": "Defense Evasion"
+                "tactic": "Defense Evasion",
             },
-
             "Account Lockout": {
                 "id": "T1110",
                 "technique": "Brute Force",
-                "tactic": "Credential Access"
+                "tactic": "Credential Access",
             },
-
             "User Created": {
                 "id": "T1136",
                 "technique": "Create Account",
-                "tactic": "Persistence"
+                "tactic": "Persistence",
             },
-
             # Process Execution
             "Process Creation": {
                 "id": "T1059",
                 "technique": "Command and Scripting Interpreter",
-                "tactic": "Execution"
+                "tactic": "Execution",
             },
-
             "Suspicious Process Execution": {
                 "id": "T1059",
                 "technique": "Command and Scripting Interpreter",
-                "tactic": "Execution"
+                "tactic": "Execution",
             },
-
             # Windows
             "Application Crash": {
                 "id": "N/A",
                 "technique": "Application Failure",
-                "tactic": "Impact"
+                "tactic": "Impact",
             },
-
             "Windows Error Reporting": {
                 "id": "N/A",
                 "technique": "Windows Error Reporting",
-                "tactic": "Impact"
+                "tactic": "Impact",
             },
-
             "Service Started": {
                 "id": "T1543",
                 "technique": "Create or Modify System Process",
-                "tactic": "Persistence"
+                "tactic": "Persistence",
             },
-
             "Service Stopped": {
                 "id": "T1489",
                 "technique": "Service Stop",
-                "tactic": "Impact"
+                "tactic": "Impact",
             },
-
             "Event Log Started": {
                 "id": "N/A",
                 "technique": "Event Logging",
-                "tactic": "Discovery"
+                "tactic": "Discovery",
             },
-
             "Event Log Stopped": {
                 "id": "T1070",
                 "technique": "Indicator Removal",
-                "tactic": "Defense Evasion"
+                "tactic": "Defense Evasion",
             },
-
             "Malware Detected": {
                 "id": "T1204",
                 "technique": "User Execution",
-                "tactic": "Execution"
-            }
-
+                "tactic": "Execution",
+            },
         }
 
     def map(self, detection):
@@ -191,7 +141,15 @@ class MitreEngine:
             for item in existing:
                 if isinstance(item, dict):
                     candidate = item.get("id")
-                    if candidate not in (None, "", "Unknown", "N/A", "None", "null", "-"):
+                    if candidate not in (
+                        None,
+                        "",
+                        "Unknown",
+                        "N/A",
+                        "None",
+                        "null",
+                        "-",
+                    ):
                         mitre_ids.append(str(candidate))
                 elif isinstance(item, str):
                     if item not in ("", "Unknown", "N/A", "None", "null", "-"):

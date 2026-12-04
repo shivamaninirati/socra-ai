@@ -2,7 +2,7 @@
 // Converts raw query strings into a structured AST for safe backend execution.
 // Designed for SOCRA security telemetry analysis.
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useRef, useCallback } from "react";
 
 // ───────────────────────────────────────────────────────────────
 // Token types
@@ -25,8 +25,6 @@ const TOKEN = {
 // ───────────────────────────────────────────────────────────────
 // Supported operators
 // ───────────────────────────────────────────────────────────────
-const OPERATORS = [":", "=", "!=", ">", "<", ">=", "<=", "IN", "CONTAINS", "EXISTS"];
-
 // ───────────────────────────────────────────────────────────────
 // SOCRA Event Schema — defines all known fields, their types,
 // descriptions, and example values for autocomplete and validation.
@@ -418,8 +416,6 @@ export const FIELD_ALIASES = {
   ip_address: "ip",
   srcip: "source_ip",
   dstip: "destination_ip",
-  src_ip: "source_ip",
-  dst_ip: "destination_ip",
   domain: "domain",
   url: "url",
   file: "file_name",
@@ -453,7 +449,6 @@ export const FIELD_ALIASES = {
   date: "timestamp",
   record_number: "record_number",
   event_type: "event_type",
-  source: "source",
   status: "status",
   priority: "priority",
   os: "operating_system",
@@ -537,7 +532,7 @@ function tokenize(input) {
     }
 
     // word
-    const wordMatch = remaining.match(/^([^\s:<>=\[\]()]+)/);
+    const wordMatch = remaining.match(/^([^\s:<>=\x5B\]()]+)/);
     if (wordMatch) {
       tokens.push({ type: TOKEN.VALUE, value: wordMatch[1] });
       i += wordMatch[1].length;
@@ -582,7 +577,7 @@ function parseTokens(tokens) {
       if (peek().type === TOKEN.LBRACKET) {
         consume(TOKEN.LBRACKET);
         const fromTok = consume(TOKEN.VALUE);
-        const toTok = consume(); // TO
+        consume(); // TO
         const toValTok = consume(TOKEN.VALUE);
         consume(TOKEN.RBRACKET);
         return {
@@ -996,7 +991,7 @@ export function useAutocomplete(query, onSelect) {
     clearSuggestions();
   }, [onSelect, clearSuggestions]);
 
-  const handleKeyDown = useCallback((e, currentQuery) => {
+  const handleKeyDown = useCallback((e) => {
     if (suggestions.length === 0) return false;
     switch (e.key) {
       case "ArrowDown":

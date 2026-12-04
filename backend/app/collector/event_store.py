@@ -1,7 +1,7 @@
 from collections import deque
+from datetime import datetime
 from threading import Lock
 from uuid import uuid4
-from datetime import datetime
 
 from app.core.logger import get_module_logger
 
@@ -9,7 +9,6 @@ logger = get_module_logger("collector.event_store")
 
 
 class EventStore:
-
     def __init__(self, live_cache_size=50000):
 
         # Live in-memory cache
@@ -30,7 +29,6 @@ class EventStore:
     def add_event(self, event):
 
         with self.lock:
-
             # Internal SOCRA Event ID
             if "_socra_id" not in event:
                 event["_socra_id"] = str(uuid4())
@@ -64,7 +62,8 @@ class EventStore:
         replaying them again changes nothing."""
         with self.lock:
             missed = [
-                event for event in self.events
+                event
+                for event in self.events
                 if isinstance(event.get("_seq"), int) and event["_seq"] > seq
             ]
             missed.sort(key=lambda e: e["_seq"])
@@ -90,7 +89,6 @@ class EventStore:
     def get_latest(self, limit=100):
 
         with self.lock:
-
             if limit <= 0:
                 return list(self.events)
 
@@ -101,39 +99,21 @@ class EventStore:
         keyword = keyword.lower()
 
         with self.lock:
-
-            return [
-
-                event
-
-                for event in self.events
-
-                if keyword in str(event).lower()
-
-            ]
+            return [event for event in self.events if keyword in str(event).lower()]
 
     def filter_events(
-
         self,
-
         host=None,
-
         severity=None,
-
         event_id=None,
-
         process=None,
-
         mitre=None,
-
     ):
 
         with self.lock:
-
             results = []
 
             for event in self.events:
-
                 e = event.get("event", {})
 
                 d = event.get("detection", {})
@@ -148,22 +128,22 @@ class EventStore:
                     continue
 
                 if process:
-
                     process_name = e.get("process_name", "").lower()
 
                     if process.lower() not in process_name:
                         continue
 
                 if mitre:
-
                     mitre_id = ""
                     mitre_raw = d.get("mitre")
                     if isinstance(mitre_raw, list):
                         for block in mitre_raw:
-                            if isinstance(block, dict) and block.get("id") == mitre:
-                                mitre_id = mitre
-                                break
-                            elif isinstance(block, str) and block == mitre:
+                            if (
+                                isinstance(block, dict)
+                                and block.get("id") == mitre
+                                or isinstance(block, str)
+                                and block == mitre
+                            ):
                                 mitre_id = mitre
                                 break
                     elif isinstance(mitre_raw, dict):
@@ -181,13 +161,11 @@ class EventStore:
     def count(self):
 
         with self.lock:
-
             return len(self.events)
 
     def clear(self):
 
         with self.lock:
-
             self.events.clear()
 
 

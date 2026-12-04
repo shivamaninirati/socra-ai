@@ -16,6 +16,7 @@ function VerifyEmail() {
   const [countdown, setCountdown] = useState(60);
   const [canResend, setCanResend] = useState(false);
   const inputRefs = useRef([]);
+  const timerRef = useRef(null);
 
   useEffect(() => {
     if (!email) {
@@ -28,10 +29,25 @@ function VerifyEmail() {
 
   useEffect(() => {
     if (countdown > 0) {
-      const timer = setTimeout(() => setCountdown(countdown - 1), 1000);
-      return () => clearTimeout(timer);
+      timerRef.current = setTimeout(() => {
+        setCountdown((prev) => {
+          const next = prev - 1;
+          if (next <= 0) {
+            setCanResend(true);
+          }
+          return next;
+        });
+      }, 1000);
+      return () => {
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+        }
+      };
     } else {
-      setCanResend(true);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     }
   }, [countdown]);
 
@@ -109,7 +125,7 @@ function VerifyEmail() {
     try {
       const response = await api.post("/resend-verification", { email });
       if (response.data?.success) {
-        setSuccess("A new verification code has been sent.");
+        setSuccess(response.data.message || "If an account exists with this email, a verification code has been sent.");
         setCountdown(60);
         setCanResend(false);
       } else {

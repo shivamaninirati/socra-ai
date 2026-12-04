@@ -1,17 +1,15 @@
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 
-from app.collector.windows_reader import WindowsEventReader
-from app.collector.sysmon_reader import SysmonReader
 from app.collector.source_manager import source_manager
-
-from app.storage.storage_manager import storage_manager
+from app.collector.sysmon_reader import SysmonReader
+from app.collector.windows_reader import WindowsEventReader
 from app.services.event_processor import EventProcessor
 from app.services.live_soc_service import live_soc
+from app.storage.storage_manager import storage_manager
 
 
 class CollectorService:
-
     def __init__(self):
 
         self.windows = WindowsEventReader()
@@ -30,8 +28,18 @@ class CollectorService:
                 "detail": None,
                 "last_error": None,
                 "last_success": None,
+                # Circuit breaker state
+                "consecutive_failures": 0,
+                "circuit_open": False,
+                "circuit_opened_at": None,
+                "next_retry_after": 0,
             }
         }
+
+        # Circuit breaker configuration
+        self.circuit_failure_threshold = 5  # open after 5 consecutive failures
+        self.circuit_retry_interval = 30  # seconds before half-open retry
+        self.circuit_success_threshold = 2  # close after 2 successes in half-open
 
         # Re-probe the optional Sysmon channel every ~5 minutes (1s cadence)
         self.sysmon_reprobe_cycles = 300
@@ -140,7 +148,13 @@ class CollectorService:
         A source that fails is recorded in source_status and skipped for this
         cycle — one unavailable source never stops the others. The merged
         batch keeps the previous contract: newest first, capped at read_limit.
+
+        Circuit breaker: tracks consecutive failures per source, opens after
+        threshold, and auto-recovers after cooldown with half-open state.
         """
+        import time
+
+        now = time.time()
         batch = []
         for name, reader in list(source_manager.get_all().items()):
             status = self.source_status.setdefault(
@@ -150,22 +164,77 @@ class CollectorService:
                     "detail": None,
                     "last_error": None,
                     "last_success": None,
+                    "consecutive_failures": 0,
+                    "circuit_open": False,
+                    "circuit_opened_at": None,
+                    "next_retry_after": 0,
                 },
             )
+
+            # Check circuit breaker state
+            if status.get("circuit_open", False):
+                next_retry = status.get("next_retry_after", 0)
+                if now < next_retry:
+                    # Circuit still open - skip this source
+                    continue
+                else:
+                    # Half-open: allow one attempt to test recovery
+                    pass
+
             try:
                 events = reader.read_latest(self.read_limit) or []
-            except Exception as e:
-                status["available"] = False
+            except OSError as e:
+                # Failure - increment consecutive failures
+                status["consecutive_failures"] = status.get("consecutive_failures", 0) + 1
                 status["last_error"] = str(e)
                 self.last_error = f"{name}: {e}"
-                print(f"[Collector] {name} source read failed: {e}")
+                print(
+                    f"[Collector] {name} source read failed: {e} (consecutive: {status['consecutive_failures']})"
+                )
+
+                # Check if we should open the circuit
+                if status[
+                    "consecutive_failures"
+                ] >= self.circuit_failure_threshold and not status.get("circuit_open", False):
+                    status["circuit_open"] = True
+                    status["circuit_opened_at"] = datetime.now(UTC).isoformat()
+                    exponent = max(
+                        0, status["consecutive_failures"] - self.circuit_failure_threshold
+                    )
+                    retry_delay = min(self.circuit_retry_interval * (2**exponent), 300)
+                    status["retry_delay_seconds"] = retry_delay
+                    status["next_retry_after"] = now + retry_delay
+                    print(
+                        f"[Collector] {name} circuit breaker OPENED after {status['consecutive_failures']} consecutive failures. Will retry after {retry_delay}s."
+                    )
+
                 if name == "sysmon":
                     # Re-probe next cycle: the channel may have been removed.
                     self.sysmon_probe_cycles = 0
                 continue
+
+            # Success - reset consecutive failures
+            status["consecutive_failures"] = 0
             status["available"] = True
             status["last_error"] = None
-            status["last_success"] = datetime.utcnow().isoformat()
+            status["last_success"] = datetime.now(UTC).isoformat()
+
+            # If circuit was open, check if we can close it (half-open success)
+            if status.get("circuit_open", False):
+                # Track half-open successes - need consecutive successes to close
+                half_open_successes = status.get("half_open_successes", 0) + 1
+                status["half_open_successes"] = half_open_successes
+                if half_open_successes >= self.circuit_success_threshold:
+                    status["circuit_open"] = False
+                    status["circuit_opened_at"] = None
+                    status["next_retry_after"] = 0
+                    status["half_open_successes"] = 0
+                    print(
+                        f"[Collector] {name} circuit breaker CLOSED after {half_open_successes} successful reads."
+                    )
+            else:
+                status.pop("half_open_successes", None)
+
             channel_errors = getattr(reader, "channel_errors", None)
             if channel_errors:
                 status["channel_errors"] = dict(channel_errors)
@@ -236,16 +305,17 @@ class CollectorService:
 
         self.running = True
 
-        self.started_at = datetime.utcnow()
-        
+        self.started_at = datetime.now(UTC)
+
         # Load saved collector state from database for resumability
         try:
             from app.storage.sqlite_storage import sqlite_storage
+
             saved_state = sqlite_storage.load_collector_state()
             for channel, state in saved_state.items():
                 self.last_records[channel] = state["last_record"]
             print(f"[Collector] Loaded saved last records: {self.last_records}")
-        except Exception as e:
+        except OSError as e:
             print(f"[Collector] Could not load saved state: {e}")
 
         # Explicit Security Event Log privilege probe - never silent. When the
@@ -255,10 +325,11 @@ class CollectorService:
         # Application channels continue to be collected normally.
         try:
             from app.collector.privilege_check import security_log_access
+
             ok, detail = security_log_access()
             self.security_log_accessible = ok
             self.privilege_error = None if ok else detail
-        except Exception as e:
+        except OSError as e:
             self.security_log_accessible = None
             self.privilege_error = None
             print(f"[Collector] Could not probe Security Event Log access: {e}")
@@ -273,9 +344,7 @@ class CollectorService:
             )
             print("=" * 60)
             original_channels = getattr(self.windows, "channels", [])
-            self.windows.channels = [
-                c for c in original_channels if c.lower() != "security"
-            ]
+            self.windows.channels = [c for c in original_channels if c.lower() != "security"]
 
         print("=" * 60)
         self._probe_sysmon()
@@ -284,10 +353,8 @@ class CollectorService:
         print("=" * 60)
 
         while self.running:
-
             try:
-
-                self.last_collection_time = datetime.utcnow()
+                self.last_collection_time = datetime.now(UTC)
 
                 if self.sysmon_probe_cycles <= 0:
                     self._probe_sysmon()
@@ -297,7 +364,6 @@ class CollectorService:
                 events = self._read_sources()
 
                 if not events:
-
                     await asyncio.sleep(self.sleep_interval)
 
                     continue
@@ -307,11 +373,8 @@ class CollectorService:
                 new_events = 0
 
                 for event in self.filter_new_events(events):
-
                     try:
-
                         if not self.validate_event(event):
-
                             self.total_failed += 1
 
                             continue
@@ -324,16 +387,6 @@ class CollectorService:
 
                         if record < last_record:  # dedup already applied by filter_new_events()
                             continue
-
-                        self.last_records[channel] = record
-
-                        # Save the updated state to database for resumability
-                        try:
-                            from app.storage.sqlite_storage import sqlite_storage
-                            computer = event.get("host", "unknown")
-                            sqlite_storage.save_collector_state(channel, record, computer)
-                        except Exception as e:
-                            print(f"[Collector] Could not save collector state: {e}")
 
                         processed = self.processor.process(event)
 
@@ -349,7 +402,24 @@ class CollectorService:
                             self.total_failed += 1
                             continue
 
-                        storage_manager.add_event(processed)
+                        persisted = storage_manager.add_event(processed)
+                        if not persisted:
+                            self.last_error = (
+                                f"{channel}: persistence queue saturation; event retained for retry"
+                            )
+                            print(f"[Collector] {self.last_error}")
+                            continue
+
+                        self.last_records[channel] = record
+
+                        # Save the updated watermark only after persistence succeeds.
+                        try:
+                            from app.storage.sqlite_storage import sqlite_storage
+
+                            computer = event.get("host", "unknown")
+                            sqlite_storage.save_collector_state(channel, record, computer)
+                        except OSError as e:
+                            print(f"[Collector] Could not save collector state: {e}")
 
                         # Incrementally update the enterprise filter metadata cache
                         # so dropdown values (hosts, users, processes, event IDs,
@@ -357,14 +427,12 @@ class CollectorService:
                         # without ever rescanning the full dataset.
                         try:
                             from app.services.filter_cache_service import filter_cache
+
                             filter_cache.ingest_event(processed)
                         except Exception as filter_error:
                             print(f"[Collector FilterCache Error] {filter_error}")
 
-                        await live_soc.broadcast({
-                            "type": "alert",
-                            **processed
-                        })
+                        await live_soc.broadcast({"type": "alert", **processed})
 
                         self.total_processed += 1
 
@@ -373,12 +441,9 @@ class CollectorService:
                         new_events += 1
 
                     except Exception as event_error:
-
                         self.total_failed += 1
 
-                        print(
-                            f"[Collector Event Error] {event_error}"
-                        )
+                        print(f"[Collector Event Error] {event_error}")
 
                 if new_events:
                     # Metrics are defined and unambiguous (see stats()):
@@ -388,21 +453,14 @@ class CollectorService:
                     #   History   = total rows persisted in SQLite (all time)
                     #   Collected = events collected since this process started
                     print(
-
                         f"[Collector] "
-
                         f"New={new_events} | "
-
                         f"Live={storage_manager.live_count()} | "
-
                         f"History={storage_manager.history_count()} | "
-
                         f"Collected={self.total_collected}"
-
                     )
 
             except Exception as e:
-
                 self.last_error = str(e)
 
                 print(f"[Collector Error] {e}")
@@ -433,16 +491,7 @@ class CollectorService:
         uptime = None
 
         if self.started_at:
-
-            uptime = str(
-
-                datetime.utcnow()
-
-                -
-
-                self.started_at
-
-            )
+            uptime = str(datetime.now(UTC) - self.started_at)
 
         # JSON-safe timestamps: raw datetime objects are NOT serializable by
         # json.dumps. REST responses survive via FastAPI's jsonable_encoder,
@@ -458,43 +507,21 @@ class CollectorService:
         #   running/live_events/history_events/total_collected/
         #   total_processed/total_failed/security_log_accessible/privilege_error
         return {
-
             "running": self.running,
-
             "started_at": _iso(self.started_at),
-
             "last_collection_time": _iso(self.last_collection_time),
-
             "uptime": uptime,
-
             "last_error": self.last_error,
-
             "total_collected": self.total_collected,
-
             "total_processed": self.total_processed,
-
             "total_failed": self.total_failed,
-
             "live_events": storage_manager.live_count(),
-
             "history_events": storage_manager.history_count(),
-
             "channels": list(self.last_records.keys()),
-
             "security_log_accessible": self.security_log_accessible,
-
             "privilege_error": self.privilege_error,
-
             "source_status": dict(self.source_status),
-
-            "sources": [
-
-                "Windows",
-
-                "Native Collector"
-
-            ]
-
+            "sources": ["Windows", "Native Collector"],
         }
 
 

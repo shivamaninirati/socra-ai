@@ -15,7 +15,6 @@ function LiveAlertToast() {
 
   // Toast stack: each entry is { event, id, timestamp }
   const [toasts, setToasts] = useState([]);
-  const pendingCountRef = { current: 0 };
 
   // Process incoming alert events into compact toasts
   // This runs when latestEvent changes OR when notificationUpdateTick bumps
@@ -39,9 +38,9 @@ function LiveAlertToast() {
     if (fingerprint) {
       shownFingerprintsRef.current.add(fingerprint);
       // Keep set bounded
-      if (shownFingerprintshRef.current.size > 10000) {
-        const old = shownFingerprintshRef.current.values().next().value;
-        if (old) shownFingerprintshRef.current.delete(old);
+      if (shownFingerprintsRef.current.size > 10000) {
+        const old = shownFingerprintsRef.current.values().next().value;
+        if (old) shownFingerprintsRef.current.delete(old);
       }
     }
 
@@ -74,8 +73,6 @@ function LiveAlertToast() {
   const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
-
-  if (toasts.length === 0) return null;
 
   const handleInvestigate = useCallback((event) => {
     if (!event) return;

@@ -33,13 +33,16 @@ row (changed_by / changed_at) for auditability.
 
 import logging
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.auth.dependencies import get_current_user
-from app.registry.windows_event_registry import WINDOWS_EVENT_RULES as WINDOWS_EVENT_REGISTRY, MITRE_MATRIX_GLOSSARY
+from app.auth.dependencies import get_current_user, require_roles
+from app.registry.windows_event_registry import MITRE_MATRIX_GLOSSARY
+from app.registry.windows_event_registry import (
+    WINDOWS_EVENT_RULES as WINDOWS_EVENT_REGISTRY,
+)
+from app.services.audit_service import record_audit
 from app.services.filter_cache_service import filter_cache
 
 logger = logging.getLogger(__name__)
@@ -66,8 +69,9 @@ class AlertStatusRequest(BaseModel):
     fingerprint fallback for live envelopes that have not been assigned an id
     yet. At least one must be present.
     """
-    alert_id: Optional[int] = None
-    fingerprint: Optional[str] = None
+
+    alert_id: int | None = None
+    fingerprint: str | None = None
     status: str
 
 
@@ -100,11 +104,19 @@ def get_alert_filters():
     data = filter_cache.get_all()
 
     event_ids = [
-        {"value": item["value"], "count": item["count"], "label": _event_id_label(item["value"])}
+        {
+            "value": item["value"],
+            "count": item["count"],
+            "label": _event_id_label(item["value"]),
+        }
         for item in data.get("event_ids", [])
     ]
     mitre_ids = [
-        {"value": item["value"], "count": item["count"], "label": _mitre_label(item["value"])}
+        {
+            "value": item["value"],
+            "count": item["count"],
+            "label": _mitre_label(item["value"]),
+        }
         for item in data.get("mitre_ids", [])
     ]
 
@@ -120,11 +132,9 @@ def get_alert_filters():
     # from the persisted alert rows (NULL rows are the "New" default). The
     # telemetry-derived cache only ever saw "New", so it cannot drive this.
     from app.storage.sqlite_storage import sqlite_storage
+
     status_counts = sqlite_storage.get_alert_status_counts()
-    statuses = [
-        {"value": name, "count": status_counts.get(name, 0)}
-        for name in ALERT_STATUSES
-    ]
+    statuses = [{"value": name, "count": status_counts.get(name, 0)} for name in ALERT_STATUSES]
 
     return {
         "hosts": data.get("hosts", []),
@@ -141,7 +151,11 @@ def get_alert_filters():
 
 
 @router.post("/status")
-async def update_alert_status(request: AlertStatusRequest, user: dict = Depends(get_current_user)):
+async def update_alert_status(
+    request: AlertStatusRequest,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     """Change the triage status of a real alert (persisted, analyst-audited).
 
     The authenticated analyst is recorded on the row (changed_by) and the
@@ -180,13 +194,18 @@ async def update_alert_status(request: AlertStatusRequest, user: dict = Depends(
             "error": "Alert not found.",
         }
 
+    record_audit("alert.status.changed", analyst, "alert", alert_id, {"status": status})
+
     # Live clients (all connected Alerts pages) get the update immediately.
     try:
         from app.services.live_soc_service import live_soc
-        await live_soc.broadcast({
-            "type": "alert_status",
-            "data": record,
-        })
+
+        await live_soc.broadcast(
+            {
+                "type": "alert_status",
+                "data": record,
+            }
+        )
     except Exception as e:
         logger.warning("[Alerts] Could not broadcast alert status update: %s", e)
 

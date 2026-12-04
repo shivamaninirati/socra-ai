@@ -11,9 +11,8 @@ Provides:
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from typing import Optional
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_roles
 from app.core.logger import get_module_logger
 
 logger = get_module_logger("routes.search")
@@ -34,12 +33,13 @@ def _is_clean_suggestion(value: str) -> bool:
     if len(value) > _MAX_SUGGESTION_LEN:
         return False
     # Reject XML tags / angle brackets
-    if '<' in value or '>' in value:
+    if "<" in value or ">" in value:
         return False
     # Reject multi-line content
-    if '\n' in value or '\r' in value:
+    if "\n" in value or "\r" in value:
         return False
     return True
+
 
 router = APIRouter(
     prefix="/search",
@@ -51,6 +51,7 @@ router = APIRouter(
 # ──────────────────────────────────────────────────────────────────────
 # Categorized search
 # ──────────────────────────────────────────────────────────────────────
+
 
 @router.get("")
 def enterprise_search(
@@ -64,12 +65,17 @@ def enterprise_search(
     Returns categorized result counts and paginated event results.
     """
     import time
+
     start_total = time.time()
-    user_id = user.get("user_id") or user.get("sub")
-    logger.info(f"Search request started - query: '{q}', page: {page}, page_size: {page_size}, user: {user_id}")
-    
+    user_id = str(user.get("user_id") or user.get("sub") or "")
+    logger.info(
+        f"Search request started - query: '{q}', page: {page}, page_size: {page_size}, user: {user_id}"
+    )
+
     if not q.strip():
-        logger.info(f"Empty query, returning empty results - total time: {(time.time() - start_total)*1000:.2f}ms")
+        logger.info(
+            f"Empty query, returning empty results - total time: {(time.time() - start_total) * 1000:.2f}ms"
+        )
         return {
             "query": q,
             "total": 0,
@@ -89,8 +95,10 @@ def enterprise_search(
         result = sqlite_storage.search_all_categorized(
             query=q, user_id=user_id, page=page, page_size=page_size
         )
-        total_time = (time.time() - start_total)*1000
-        logger.info(f"Search request completed successfully - total time: {total_time:.2f}ms, total results: {result['total']}")
+        total_time = (time.time() - start_total) * 1000
+        logger.info(
+            f"Search request completed successfully - total time: {total_time:.2f}ms, total results: {result['total']}"
+        )
         return {
             "query": q,
             "total": result["total"],
@@ -104,7 +112,7 @@ def enterprise_search(
             "cases": result["cases"],
         }
     except Exception as e:
-        total_time = (time.time() - start_total)*1000
+        total_time = (time.time() - start_total) * 1000
         logger.error(f"Search failed after {total_time:.2f}ms: %s", e, exc_info=True)
         return {
             "query": q,
@@ -124,6 +132,7 @@ def enterprise_search(
 # ──────────────────────────────────────────────────────────────────────
 # Autocomplete suggestions
 # ──────────────────────────────────────────────────────────────────────
+
 
 @router.get("/suggestions")
 def get_search_suggestions(
@@ -145,8 +154,8 @@ def get_search_suggestions(
     # Strip any trailing field prefix (e.g. "host:M" → "M") so the value
     # filter only matches actual data, not the field name itself.
     value_filter = ql
-    if ':' in ql:
-        value_filter = ql.split(':', 1)[1]
+    if ":" in ql:
+        value_filter = ql.split(":", 1)[1]
 
     def pick(entries, cap=20):
         values = [str(e["value"]) for e in entries]
@@ -172,11 +181,9 @@ def get_search_suggestions(
     statuses = list(data.get("statuses", []))
     try:
         from app.routes.alerts import ALERT_STATUSES
+
         status_counts = sqlite_storage.get_alert_status_counts()
-        statuses = [
-            {"value": name, "count": status_counts.get(name, 0)}
-            for name in ALERT_STATUSES
-        ]
+        statuses = [{"value": name, "count": status_counts.get(name, 0)} for name in ALERT_STATUSES]
     except Exception:
         pass
 
@@ -197,6 +204,7 @@ def get_search_suggestions(
 # ──────────────────────────────────────────────────────────────────────
 # Search history (user-isolated)
 # ──────────────────────────────────────────────────────────────────────
+
 
 @router.get("/history")
 def get_search_history(user: dict = Depends(get_current_user)):
@@ -220,7 +228,11 @@ class SaveSearchRequest(BaseModel):
 
 
 @router.post("/history")
-def save_search(request: SaveSearchRequest, user: dict = Depends(get_current_user)):
+def save_search(
+    request: SaveSearchRequest,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     """Save a search query to the user's history."""
     from app.storage.sqlite_storage import sqlite_storage
 
@@ -242,7 +254,9 @@ def save_search(request: SaveSearchRequest, user: dict = Depends(get_current_use
 
 @router.delete("/history/{history_id}")
 def delete_search_history_item(
-    history_id: str, user: dict = Depends(get_current_user)
+    history_id: str,
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
 ):
     """Delete a single search history entry."""
     from app.storage.sqlite_storage import sqlite_storage
@@ -260,7 +274,10 @@ def delete_search_history_item(
 
 
 @router.delete("/history")
-def clear_search_history(user: dict = Depends(get_current_user)):
+def clear_search_history(
+    user: dict = Depends(get_current_user),
+    _role: dict = Depends(require_roles("admin", "soc_manager", "tier1_analyst", "tier2_analyst")),
+):
     """Clear all search history for the authenticated user."""
     from app.storage.sqlite_storage import sqlite_storage
 

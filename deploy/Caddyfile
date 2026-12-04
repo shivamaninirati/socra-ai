@@ -1,0 +1,23 @@
+{$SOCRA_DOMAIN} {
+	encode zstd gzip
+	root * /srv
+
+	@openapi path /openapi.json
+	handle @openapi {
+		reverse_proxy host.docker.internal:8000
+	}
+
+	handle_path /api/* {
+		reverse_proxy host.docker.internal:8000
+	}
+
+	@live path /live/*
+	handle @live {
+		reverse_proxy host.docker.internal:8000
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

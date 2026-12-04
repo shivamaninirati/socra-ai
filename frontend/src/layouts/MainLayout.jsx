@@ -1,7 +1,5 @@
-
 import { useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { Outlet } from "react-router-dom";
 
 import Sidebar from "../components/Sidebar";
 import Navbar from "../components/Navbar";
@@ -9,8 +7,6 @@ import LiveAlertToast from "../components/live/LiveAlertToast";
 import { LiveSOCProvider } from "../context/LiveSOCContext";
 
 function MainLayout() {
-  const location = useLocation();
-
   const [globalSearchQuery, setGlobalSearchQuery] = useState({
     raw: "",
     tokens: {},
@@ -31,23 +27,14 @@ function MainLayout() {
           />
 
           <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-slate-950 p-4 text-slate-200 sm:p-6">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={location.pathname}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: "easeOut" }}
-                className="min-w-0"
-              >
-                <Outlet
-                  context={{
-                    globalSearchQuery,
-                    setGlobalSearchQuery,
-                  }}
-                />
-              </motion.div>
-            </AnimatePresence>
+            <div className="min-w-0">
+              <Outlet
+                context={{
+                  globalSearchQuery,
+                  setGlobalSearchQuery,
+                }}
+              />
+            </div>
           </main>
         </div>
 

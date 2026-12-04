@@ -2,7 +2,6 @@ import re
 
 
 class HashExtractor:
-
     def extract(self, text):
 
         hashes = []

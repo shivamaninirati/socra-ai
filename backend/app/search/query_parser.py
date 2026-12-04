@@ -1,7 +1,7 @@
 import re
 import shlex
 from datetime import datetime, timedelta
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 
 class EnterpriseQueryParser:
@@ -52,10 +52,25 @@ class EnterpriseQueryParser:
     """
 
     VALID_KEYS = {
-        "host", "user", "severity", "eventid", "event_id",
-        "process", "pid", "process_id", "mitre", "ioc", "status",
-        "provider", "channel", "source", "index", "earliest", "latest",
-        "computer", "domain"
+        "host",
+        "user",
+        "severity",
+        "eventid",
+        "event_id",
+        "process",
+        "pid",
+        "process_id",
+        "mitre",
+        "ioc",
+        "status",
+        "provider",
+        "channel",
+        "source",
+        "index",
+        "earliest",
+        "latest",
+        "computer",
+        "domain",
     }
 
     TIME_KEYWORDS = {
@@ -71,12 +86,15 @@ class EnterpriseQueryParser:
     }
 
     SEVERITY_MAP = {
-        "critical": "Critical", "high": "High",
-        "medium": "Medium", "low": "Low",
-        "informational": "Informational", "info": "Informational",
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "informational": "Informational",
+        "info": "Informational",
     }
 
-    def parse(self, query: str) -> Dict[str, Any]:
+    def parse(self, query: str) -> dict[str, Any]:
         if not query or not query.strip():
             return {
                 "ast": {"type": "all"},
@@ -84,7 +102,7 @@ class EnterpriseQueryParser:
                 "keywords": [],
                 "time_range": None,
                 "has_boolean": False,
-                "raw": ""
+                "raw": "",
             }
         query = query.strip()
         has_boolean = self._has_boolean_operators(query)
@@ -97,12 +115,16 @@ class EnterpriseQueryParser:
             ast = self._build_simple_ast(tokens, keywords)
         time_range = self._resolve_time_keywords(query, tokens)
         return {
-            "ast": ast, "tokens": tokens, "keywords": keywords,
-            "time_range": time_range, "has_boolean": has_boolean, "raw": query
+            "ast": ast,
+            "tokens": tokens,
+            "keywords": keywords,
+            "time_range": time_range,
+            "has_boolean": has_boolean,
+            "raw": query,
         }
 
     def _has_boolean_operators(self, query: str) -> bool:
-        return bool(re.search(r'\b(AND|OR|NOT)\b', query, re.IGNORECASE))
+        return bool(re.search(r"\b(AND|OR|NOT)\b", query, re.IGNORECASE))
 
     def _parse_simple(self, query: str) -> tuple:
         tokens = {}
@@ -144,7 +166,7 @@ class EnterpriseQueryParser:
                 keywords.append(part)
         return tokens, keywords
 
-    def _extract_simple_tokens(self, query: str) -> Dict[str, str]:
+    def _extract_simple_tokens(self, query: str) -> dict[str, str]:
         tokens = {}
         field_pattern = r'(\w+):(?:"([^"]*)"|\[([^\]]*)\]|(\S+))'
         for match in re.finditer(field_pattern, query):
@@ -164,14 +186,14 @@ class EnterpriseQueryParser:
                 tokens[key] = value
         return tokens
 
-    def _tokenize(self, query: str) -> List[str]:
+    def _tokenize(self, query: str) -> list[str]:
         tokens = []
         i = 0
         while i < len(query):
-            if query[i] in (' ', '\t'):
+            if query[i] in (" ", "\t"):
                 i += 1
                 continue
-            if query[i] in ('(', ')'):
+            if query[i] in ("(", ")"):
                 tokens.append(query[i])
                 i += 1
                 continue
@@ -179,7 +201,7 @@ class EnterpriseQueryParser:
                 quote = query[i]
                 j = i + 1
                 while j < len(query) and query[j] != quote:
-                    if query[j] == '\\':
+                    if query[j] == "\\":
                         j += 1
                     j += 1
                 j += 1 if j < len(query) else 0
@@ -187,7 +209,7 @@ class EnterpriseQueryParser:
                 i = j
                 continue
             j = i
-            while j < len(query) and query[j] not in (' ', '\t', '(', ')'):
+            while j < len(query) and query[j] not in (" ", "\t", "(", ")"):
                 j += 1
             token = query[i:j]
             if token:
@@ -195,7 +217,7 @@ class EnterpriseQueryParser:
             i = j
         return tokens
 
-    def _parse_expression(self, query: str, depth: int = 0) -> Dict[str, Any]:
+    def _parse_expression(self, query: str, depth: int = 0) -> dict[str, Any]:
         if depth > 20:
             return {"type": "all"}
         tokens = self._tokenize(query)
@@ -212,22 +234,22 @@ class EnterpriseQueryParser:
             return {"type": "all"}
         return {"type": "all"}
 
-    def _process_parentheses(self, tokens: List[str], depth: int) -> List[Any]:
-        result = []
+    def _process_parentheses(self, tokens: list[str], depth: int) -> list[Any]:
+        result: list[Any] = []
         i = 0
         while i < len(tokens):
             token = tokens[i]
-            if token == '(':
+            if token == "(":
                 j = i + 1
                 paren_depth = 1
                 while j < len(tokens) and paren_depth > 0:
-                    if tokens[j] == '(':
+                    if tokens[j] == "(":
                         paren_depth += 1
-                    elif tokens[j] == ')':
+                    elif tokens[j] == ")":
                         paren_depth -= 1
                     j += 1
-                inner_tokens = tokens[i+1:j-1]
-                inner_query = ' '.join(inner_tokens)
+                inner_tokens = tokens[i + 1 : j - 1]
+                inner_query = " ".join(inner_tokens)
                 sub_ast = self._parse_expression(inner_query, depth + 1)
                 result.append(sub_ast)
                 i = j
@@ -236,7 +258,7 @@ class EnterpriseQueryParser:
                 i += 1
         return result
 
-    def _process_not(self, tokens: List[Any]) -> List[Any]:
+    def _process_not(self, tokens: list[Any]) -> list[Any]:
         result = []
         i = 0
         while i < len(tokens):
@@ -247,10 +269,12 @@ class EnterpriseQueryParser:
                     if isinstance(next_token, dict):
                         result.append({"type": "not", "node": next_token})
                     else:
-                        result.append({
-                            "type": "not",
-                            "node": self._make_condition_node(str(next_token))
-                        })
+                        result.append(
+                            {
+                                "type": "not",
+                                "node": self._make_condition_node(str(next_token)),
+                            }
+                        )
                     i += 2
                 else:
                     i += 1
@@ -259,8 +283,8 @@ class EnterpriseQueryParser:
                 i += 1
         return result
 
-    def _process_binary_op(self, tokens: List[Any], op: str, depth: int) -> List[Any]:
-        result = []
+    def _process_binary_op(self, tokens: list[Any], op: str, depth: int) -> list[Any]:
+        result: list[Any] = []
         i = 0
         while i < len(tokens):
             token = tokens[i]
@@ -287,8 +311,8 @@ class EnterpriseQueryParser:
                 i += 1
         return result
 
-    def _make_condition_node(self, token: str) -> Dict[str, Any]:
-        field_match = re.match(r'^(\w+)[:=](.+)$', token)
+    def _make_condition_node(self, token: str) -> dict[str, Any]:
+        field_match = re.match(r"^(\w+)[:=](.+)$", token)
         if field_match:
             key = field_match.group(1).lower().strip()
             value = field_match.group(2).strip()
@@ -299,21 +323,45 @@ class EnterpriseQueryParser:
                     value = self.SEVERITY_MAP.get(value.lower(), value)
                 # Use contains matching for process and user fields (backward compat)
                 operator = "contains" if key in ("process", "user") else "eq"
-                return {"type": "condition", "field": key, "value": value, "operator": operator}
+                return {
+                    "type": "condition",
+                    "field": key,
+                    "value": value,
+                    "operator": operator,
+                }
         if token.lower() in self.TIME_KEYWORDS:
             field, val = self.TIME_KEYWORDS[token.lower()]
             return {"type": "condition", "field": field, "value": val, "operator": "eq"}
         if len(token) >= 2 and token[0] == token[-1] and token[0] in ('"', "'"):
             token = token[1:-1]
-        return {"type": "condition", "field": "_keyword", "value": token, "operator": "contains"}
+        return {
+            "type": "condition",
+            "field": "_keyword",
+            "value": token,
+            "operator": "contains",
+        }
 
-    def _build_simple_ast(self, tokens: Dict[str, str], keywords: List[str]) -> Dict[str, Any]:
+    def _build_simple_ast(self, tokens: dict[str, str], keywords: list[str]) -> dict[str, Any]:
         conditions = []
         for key, value in tokens.items():
             operator = "contains" if key in ("process", "user") else "eq"
-            conditions.append({"type": "condition", "field": key, "value": value, "operator": operator})
+            conditions.append(
+                {
+                    "type": "condition",
+                    "field": key,
+                    "value": value,
+                    "operator": operator,
+                }
+            )
         for kw in keywords:
-            conditions.append({"type": "condition", "field": "_keyword", "value": kw, "operator": "contains"})
+            conditions.append(
+                {
+                    "type": "condition",
+                    "field": "_keyword",
+                    "value": kw,
+                    "operator": "contains",
+                }
+            )
         if not conditions:
             return {"type": "all"}
         if len(conditions) == 1:
@@ -323,8 +371,9 @@ class EnterpriseQueryParser:
             node = {"type": "and", "left": node, "right": cond}
         return node
 
-    def _extract_keywords_from_ast(self, ast: Dict[str, Any]) -> List[str]:
+    def _extract_keywords_from_ast(self, ast: dict[str, Any]) -> list[str]:
         keywords = []
+
         def walk(node):
             if not isinstance(node, dict):
                 return
@@ -333,10 +382,11 @@ class EnterpriseQueryParser:
             for key in ("left", "right", "node"):
                 if key in node:
                     walk(node[key])
+
         walk(ast)
         return keywords
 
-    def _resolve_time_keywords(self, query: str, tokens: Dict[str, str]) -> Optional[str]:
+    def _resolve_time_keywords(self, query: str, tokens: dict[str, str]) -> str | None:
         if "earliest" in tokens:
             return tokens["earliest"]
         query_lower = query.lower()
@@ -345,7 +395,7 @@ class EnterpriseQueryParser:
                 return value
         return None
 
-    def parse_time(self, value: Optional[str]) -> Optional[datetime]:
+    def parse_time(self, value: str | None) -> datetime | None:
         if value is None:
             return None
         if value == "now":
@@ -353,8 +403,10 @@ class EnterpriseQueryParser:
         if value == "today":
             return datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         if value == "yesterday":
-            return (datetime.now() - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        match = re.match(r'^(-)?(\d+)([mhd])$', value)
+            return (datetime.now() - timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+        match = re.match(r"^(-)?(\d+)([mhd])$", value)
         if not match:
             return None
         is_negative = match.group(1) == "-"
@@ -362,13 +414,19 @@ class EnterpriseQueryParser:
         unit = match.group(3)
         now = datetime.now()
         if is_negative:
-            if unit == "m": return now - timedelta(minutes=amount)
-            if unit == "h": return now - timedelta(hours=amount)
-            if unit == "d": return now - timedelta(days=amount)
+            if unit == "m":
+                return now - timedelta(minutes=amount)
+            if unit == "h":
+                return now - timedelta(hours=amount)
+            if unit == "d":
+                return now - timedelta(days=amount)
         else:
-            if unit == "m": return now + timedelta(minutes=amount)
-            if unit == "h": return now + timedelta(hours=amount)
-            if unit == "d": return now + timedelta(days=amount)
+            if unit == "m":
+                return now + timedelta(minutes=amount)
+            if unit == "h":
+                return now + timedelta(hours=amount)
+            if unit == "d":
+                return now + timedelta(days=amount)
         return None
 
 

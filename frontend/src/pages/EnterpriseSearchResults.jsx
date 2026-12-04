@@ -155,7 +155,9 @@ function EnterpriseSearchResultsInner() {
 
   // Reset page and tab when query changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting dependent state on query change is intentional
     setPage(1);
+
     setActiveTab("events");
   }, [query]);
 

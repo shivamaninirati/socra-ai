@@ -3,7 +3,9 @@ import axios from "axios";
 // Environment-driven API base URL (VITE_API_URL) with a local-development
 // default. Production hosts are configured at build time via the environment,
 // never by editing source code.
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const API_BASE_URL = import.meta.env.VITE_API_URL || (
+    import.meta.env.PROD ? "/api" : "http://127.0.0.1:8000"
+);
 
 const api = axios.create({
     baseURL: API_BASE_URL,

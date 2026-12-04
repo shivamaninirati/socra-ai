@@ -41,9 +41,7 @@ async def live_forwarder_loop():
     collector).
     """
     last_id = sqlite_storage.max_event_id()
-    logger.info(
-        "[LiveForwarder] Started — resuming from event id %s", last_id
-    )
+    logger.info("[LiveForwarder] Started — resuming from event id %s", last_id)
     while True:
         try:
             rows = sqlite_storage.get_events_after_id(last_id, limit=BATCH_LIMIT)

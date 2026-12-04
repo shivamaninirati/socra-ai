@@ -1,7 +1,7 @@
 import win32evtlog
 import win32evtlogutil
 
-#_win32evtlog.EvtQuery signature (pywin32): (query, flags)
+# _win32evtlog.EvtQuery signature (pywin32): (query, flags)
 #  - query: channel path string, e.g. "Microsoft-Windows-Sysmon/Operational"
 #  - flags: OR of EvtQuery* direction/path constants
 #
@@ -27,7 +27,6 @@ EVT_QUERY_FLAGS = (
 
 
 class SysmonReader:
-
     """
     Reads Microsoft Sysmon Operational logs.
 
@@ -87,7 +86,10 @@ class SysmonReader:
             if winerror is None and exc.args:
                 winerror = exc.args[0] if isinstance(exc.args[0], int) else None
             if winerror == 5:
-                return False, "Sysmon channel present but access denied (run elevated to read)"
+                return (
+                    False,
+                    "Sysmon channel present but access denied (run elevated to read)",
+                )
             if winerror == 15007:
                 return False, "Sysmon channel not found (Sysmon not installed)"
             return False, str(exc)
@@ -106,35 +108,22 @@ class SysmonReader:
 
         self.channel_errors.pop(self.channel, None)
 
-        flags = (
-            win32evtlog.EVENTLOG_BACKWARDS_READ |
-            win32evtlog.EVENTLOG_SEQUENTIAL_READ
-        )
+        flags = win32evtlog.EVENTLOG_BACKWARDS_READ | win32evtlog.EVENTLOG_SEQUENTIAL_READ
 
         handle = None
 
         try:
-
-            handle = win32evtlog.OpenEventLog(
-                self.server,
-                self.channel
-            )
+            handle = win32evtlog.OpenEventLog(self.server, self.channel)
 
             total = 0
 
             while total < limit:
-
-                records = win32evtlog.ReadEventLog(
-                    handle,
-                    flags,
-                    0
-                )
+                records = win32evtlog.ReadEventLog(handle, flags, 0)
 
                 if not records:
                     break
 
                 for record in records:
-
                     # One malformed record must not abort the whole channel
                     # batch — skip it and keep reading.
                     try:
@@ -148,40 +137,28 @@ class SysmonReader:
                         computer = getattr(record, "ComputerName", "") or ""
                         provider = getattr(record, "SourceName", None) or "Sysmon"
 
-                        events.append({
-
-                            "source": "Sysmon",
-
-                            "channel": self.channel,
-
-                            # Provider read from the record itself (never invented)
-                            "provider": provider,
-
-                            "event_id": record.EventID & 0xFFFF,
-
-                            # ISO format — identical shape to WindowsEventReader
-                            # so merged multi-source sorting stays correct
-                            "time": time_value,
-
-                            "host": computer,
-
-                            "computer": computer,
-
-                            "category": record.EventCategory,
-
-                            "type": record.EventType,
-
-                            "record_number": record.RecordNumber,
-
-                            "message": message,
-
-                            "_raw": message,
-
-                            "strings": list(record.StringInserts or [])
-                        })
+                        events.append(
+                            {
+                                "source": "Sysmon",
+                                "channel": self.channel,
+                                # Provider read from the record itself (never invented)
+                                "provider": provider,
+                                "event_id": record.EventID & 0xFFFF,
+                                # ISO format — identical shape to WindowsEventReader
+                                # so merged multi-source sorting stays correct
+                                "time": time_value,
+                                "host": computer,
+                                "computer": computer,
+                                "category": record.EventCategory,
+                                "type": record.EventType,
+                                "record_number": record.RecordNumber,
+                                "message": message,
+                                "_raw": message,
+                                "strings": list(record.StringInserts or []),
+                            }
+                        )
 
                     except Exception as record_error:
-
                         self.channel_errors[self.channel] = str(record_error)
 
                         continue
@@ -194,7 +171,6 @@ class SysmonReader:
             self.last_error = None
 
         except Exception as e:
-
             # Propagate so the collector's per-source isolation records the
             # failure in source_status instead of pretending success. The
             # collector only reads this channel after is_available() passed.

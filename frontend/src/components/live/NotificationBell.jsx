@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/refs -- refs intentionally hold async notification state */
 import {
   Bell,
   CheckCheck,
@@ -532,10 +533,12 @@ function NotificationBell() {
     return () => {
       cancelled = true;
     };
-  }, [rememberToastKey]);
+  }, [enqueueNewAlertToast, rememberToastKey]);
 
   // Initial summary fetch.
   useEffect(() => {
+    // Intentional initial data synchronization from the API.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchSummary();
     fetchUnreadCount();
   }, [fetchSummary, fetchUnreadCount]);
@@ -543,6 +546,8 @@ function NotificationBell() {
   // Load the list when the dropdown opens.
   useEffect(() => {
     if (open) {
+      // Intentional pagination reset when the panel opens.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPage(1);
       fetchNotifications(1, false);
     }
@@ -808,6 +813,8 @@ function NotificationBell() {
     if (!timestamp) return "";
     const parsed = new Date(timestamp).getTime();
     if (!Number.isFinite(parsed)) return "";
+    // Time display is intentionally calculated at render time.
+    // eslint-disable-next-line react-hooks/purity
     const diffMs = Math.max(0, Date.now() - parsed);
     const diffMin = Math.floor(diffMs / 60000);
     const diffHr = Math.floor(diffMin / 60);

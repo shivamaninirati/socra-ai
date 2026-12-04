@@ -1,9 +1,8 @@
-from app.collector.windows_reader import WindowsEventReader
 from app.collector.sysmon_reader import SysmonReader
+from app.collector.windows_reader import WindowsEventReader
 
 
 class SourceManager:
-
     """
     Registers every log source supported by SOCRA AI.
     """
@@ -21,7 +20,6 @@ class SourceManager:
     def unregister(self, name):
 
         if name in self.sources:
-
             del self.sources[name]
 
     def get(self, name):
@@ -40,19 +38,15 @@ class SourceManager:
 source_manager = SourceManager()
 
 # Default Windows event log source
-source_manager.register(
-    "windows",
-    WindowsEventReader()
-)
+source_manager.register("windows", WindowsEventReader())
 
 # Optional Sysmon source - only register if available
 sysmon = SysmonReader()
 sysmon_available, sysmon_error = sysmon.is_available()
 if sysmon_available:
-    source_manager.register(
-        "sysmon",
-        sysmon
-    )
-    print(f"[SourceManager] Sysmon channel detected and registered")
+    source_manager.register("sysmon", sysmon)
+    print("[SourceManager] Sysmon channel detected and registered")
 else:
-    print(f"[SourceManager] Sysmon not available: {sysmon_error} - Sysmon events will not be collected")
+    print(
+        f"[SourceManager] Sysmon not available: {sysmon_error} - Sysmon events will not be collected"
+    )

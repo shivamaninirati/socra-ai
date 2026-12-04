@@ -22,6 +22,7 @@ Results are split into two honest halves:
 import ipaddress
 import logging
 import re
+import threading
 import time
 from urllib.parse import urlparse
 
@@ -32,6 +33,7 @@ STATUS_OK = "ok"
 STATUS_ERROR = "error"
 STATUS_NOT_CONFIGURED = "not_configured"
 STATUS_NOT_APPLICABLE = "not_applicable"
+STATUS_DISABLED_LOCAL_ONLY = "disabled_local_only"
 
 # Indicator types (display strings).
 TYPE_IPV4 = "IPv4 Address"
@@ -97,7 +99,11 @@ def classify_indicator(indicator: str):
     """
     indicator = (indicator or "").strip()
     if not indicator:
-        return {"type": TYPE_UNKNOWN, "valid": False, "detail": "Please enter an IP address, domain, URL or hash to analyze."}
+        return {
+            "type": TYPE_UNKNOWN,
+            "valid": False,
+            "detail": "Please enter an IP address, domain, URL or hash to analyze.",
+        }
 
     # IP addresses (IPv4 and IPv6) via the standard library.
     try:
@@ -151,7 +157,7 @@ def _provider_target(ioc_type: str, indicator: str):
             return None, indicator, None
         try:
             addr = ipaddress.ip_address(host)
-            family = "ip"
+            family: str | None = "ip"
             # Normalize IPv6 without brackets.
             host = str(addr)
         except ValueError:
@@ -199,8 +205,9 @@ class VirusTotalProvider(BaseProvider):
             attrs = (response.json().get("data") or {}).get("attributes") or {}
             stats = attrs.get("last_analysis_stats") or {}
         malicious = int(stats.get("malicious", 0))
-        total = sum(int(stats.get(k, 0)) for k in
-                    ("malicious", "suspicious", "harmless", "undetected"))
+        total = sum(
+            int(stats.get(k, 0)) for k in ("malicious", "suspicious", "harmless", "undetected")
+        )
         confidence = round((malicious / total) * 100) if total else 0
         return {
             "result": {
@@ -229,7 +236,7 @@ class AbuseIPDBProvider(BaseProvider):
                 headers={"Key": self.api_key, "Accept": "application/json"},
             )
             response.raise_for_status()
-            data = (response.json().get("data") or {})
+            data = response.json().get("data") or {}
         return {
             "result": {
                 "abuse_score": data.get("abuseConfidenceScore", 0),
@@ -246,6 +253,9 @@ class AbuseIPDBProvider(BaseProvider):
 def _active_providers():
     """Providers whose API keys are configured (module stays modular)."""
     from app.core.config import settings
+
+    if settings.LOCAL_ONLY_MODE:
+        return []
 
     providers = []
     if settings.VT_API_KEY:
@@ -289,8 +299,8 @@ def _internal_intelligence(indicator: str, ioc_type: str) -> dict:
     merged_hosts = []
     seen_hosts = set()
     total = 0
-    cases = []
-    investigations = []
+    cases: list[dict] = []
+    investigations: list[dict] = []
     for value in searches:
         found = sqlite_storage.find_internal_ioc_occurrences(
             value,
@@ -313,7 +323,9 @@ def _internal_intelligence(indicator: str, ioc_type: str) -> dict:
             if not any(i.get("id") == inv.get("id") for i in investigations):
                 investigations.append(inv)
 
-    events = sorted(merged_events.values(), key=lambda e: e.get("time") or "", reverse=True)[:_MAX_INTERNAL_EVENTS]
+    events = sorted(merged_events.values(), key=lambda e: e.get("time") or "", reverse=True)[
+        :_MAX_INTERNAL_EVENTS
+    ]
 
     return {
         "window_days": _INTERNAL_WINDOW_DAYS,
@@ -325,13 +337,17 @@ def _internal_intelligence(indicator: str, ioc_type: str) -> dict:
         "investigations": investigations,
         "note": (
             "Matches are substring occurrences in local telemetry within the "
-            "last %d days and may include partial matches."
-            % _INTERNAL_WINDOW_DAYS
+            "last %d days and may include partial matches." % _INTERNAL_WINDOW_DAYS
         ),
     }
 
 
 class ThreatIntelligenceService:
+    CACHE_TTL_SECONDS = 300
+
+    def __init__(self):
+        self._cache_lock = threading.Lock()
+        self._cache: dict[tuple[str, bool], tuple[float, dict]] = {}
 
     def lookup(self, indicator: str) -> dict:
         """Look up an indicator across CONFIGURED providers only.
@@ -342,6 +358,19 @@ class ThreatIntelligenceService:
         are only present where the provider actually returned data.
         """
         indicator = (indicator or "").strip()
+        from app.core.config import settings
+
+        local_only = bool(settings.LOCAL_ONLY_MODE)
+        cache_key = (indicator.lower(), local_only)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached:
+                expires, result = cached
+                if expires > now:
+                    return {**result, "cache": {"hit": True, "ttl_seconds": self.CACHE_TTL_SECONDS}}
+                self._cache.pop(cache_key, None)
+
         classification = classify_indicator(indicator)
         ioc_type = classification["type"]
         valid = classification["valid"]
@@ -362,9 +391,7 @@ class ThreatIntelligenceService:
                 entry["status"] = STATUS_NOT_CONFIGURED
             elif not valid or provider_target is None:
                 entry["status"] = STATUS_NOT_APPLICABLE
-                entry["message"] = (
-                    "This provider cannot enrich indicators of this type."
-                )
+                entry["message"] = "This provider cannot enrich indicators of this type."
             else:
                 family, target, scope = provider_target
                 if provider.name == "AbuseIPDB" and family != "ip":
@@ -394,9 +421,17 @@ class ThreatIntelligenceService:
         # API key is absent) so the response shape is stable for clients.
         for name in ("virustotal", "abuseipdb"):
             if name not in providers:
-                providers[name] = {"provider": name.title(), "status": STATUS_NOT_CONFIGURED}
+                providers[name] = {
+                    "provider": name.title(),
+                    "status": (STATUS_DISABLED_LOCAL_ONLY if local_only else STATUS_NOT_CONFIGURED),
+                    **(
+                        {"message": "External enrichment is disabled in local-only mode."}
+                        if local_only
+                        else {}
+                    ),
+                }
 
-        return {
+        result = {
             "indicator": indicator,
             "type": ioc_type,
             "valid": valid,
@@ -412,12 +447,21 @@ class ThreatIntelligenceService:
             },
             "abuseipdb": {
                 "status": providers.get("abuseipdb", {}).get("status", STATUS_NOT_CONFIGURED),
-                "abuse_score": (providers.get("abuseipdb", {}).get("result") or {}).get("abuse_score"),
+                "abuse_score": (providers.get("abuseipdb", {}).get("result") or {}).get(
+                    "abuse_score"
+                ),
             },
             # Only real provider data may fill these - otherwise Unknown.
             "geoip": {"country": "Unknown", "city": "Unknown"},
             "whois": {"registrar": "Unknown", "created": "Unknown"},
+            "cache": {"hit": False, "ttl_seconds": self.CACHE_TTL_SECONDS},
         }
+        with self._cache_lock:
+            self._cache[cache_key] = (time.monotonic() + self.CACHE_TTL_SECONDS, result)
+            if len(self._cache) > 500:
+                oldest = min(self._cache, key=lambda key: self._cache[key][0])
+                self._cache.pop(oldest, None)
+        return result
 
 
 threat_intelligence_service = ThreatIntelligenceService()

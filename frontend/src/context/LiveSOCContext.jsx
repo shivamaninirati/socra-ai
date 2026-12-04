@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- provider and hook are intentionally colocated */
 import { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from "react";
 import liveSocket from "../services/liveSocket";
 import api from "../services/api";
@@ -145,6 +146,7 @@ const computeAnalyticsFromAcc = (acc) => {
     collector: { ...acc.collector },
     recentAlerts: acc.recentAlerts,
     liveEvents: acc.liveEvents,
+    updated_at: new Date().toISOString(),
   };
 };
 
@@ -445,7 +447,7 @@ export function LiveSOCProvider({ children }) {
         accRef.current.epsTimestamps = pruneEpsTimestamps(accRef.current.epsTimestamps);
         if (notify && latestEventRef.current) setLatestEvent(latestEventRef.current);
         renderAnalytics();
-      }, 100);
+      }, 200);
     }
   }, [applyWithSeq, renderAnalytics]);
 
@@ -520,7 +522,9 @@ export function LiveSOCProvider({ children }) {
   // Store the connection-change listener in a ref so the cleanup function
   // can unsubscribe the *same* reference (avoiding leaked anonymous listeners).
   const handleConnectionChangeRef = useRef(handleConnectionChange);
-  handleConnectionChangeRef.current = handleConnectionChange;
+  useEffect(() => {
+    handleConnectionChangeRef.current = handleConnectionChange;
+  }, [handleConnectionChange]);
 
   const connectionListener = useCallback((msg) => {
     if (msg && msg.type === "connection") handleConnectionChangeRef.current(msg.status);
@@ -539,6 +543,7 @@ export function LiveSOCProvider({ children }) {
   const teardownTimerRef = useRef(null);
 
   useEffect(() => {
+    const accumulator = accRef.current;
     // A remount happened (StrictMode dev double-mount, or a quick unmount +
     // remount in the SPA): cancel the teardown the previous cleanup scheduled.
     if (teardownTimerRef.current) {
@@ -585,7 +590,7 @@ export function LiveSOCProvider({ children }) {
     return () => {
       clearInterval(epsPruneInterval.current);
       clearInterval(hourRolloverInterval.current);
-      if (accRef.current._batchTimer) clearTimeout(accRef.current._batchTimer);
+      if (accumulator._batchTimer) clearTimeout(accumulator._batchTimer);
       liveSocket.unsubscribe(handleWsMessage);
       liveSocket.unsubscribe(connectionListener);
       if (liveSocket.heartbeat) clearInterval(liveSocket.heartbeat);

@@ -3,8 +3,9 @@ import json
 import logging
 import time
 from datetime import date, datetime
-from typing import List, Optional
+
 from fastapi import WebSocket
+
 from app.analytics.analytics_engine import analytics_engine
 
 logger = logging.getLogger(__name__)
@@ -23,10 +24,9 @@ def _json_default(value):
 
 
 class LiveSOCService:
-
     def __init__(self):
 
-        self.active_connections: List[WebSocket] = []
+        self.active_connections: list[WebSocket] = []
         # Per-connection asyncio.Lock keyed by id(websocket). Multiple tasks
         # (the in-process collector per-event broadcast, the periodic metrics
         # broadcast, alert/status broadcasts) can call send_json() on the SAME
@@ -37,10 +37,10 @@ class LiveSOCService:
         # clients that are still connected). Serializing sends per connection
         # makes concurrent broadcasts safe.
         self._send_locks: dict = {}
-        self._metrics_task: Optional[asyncio.Task] = None
+        self._metrics_task: asyncio.Task | None = None
         self._metrics_interval = 2.0  # Broadcast metrics snapshot every 2 seconds
 
-    async def connect(self, websocket: WebSocket, valid_subprotocol: Optional[str] = None):
+    async def connect(self, websocket: WebSocket, valid_subprotocol: str | None = None):
 
         # Accept the connection and echo back the accepted subprotocol if present
         # to satisfy the WebSocket specification. This fixes the browser error:
@@ -55,7 +55,9 @@ class LiveSOCService:
         # socket.
         self._send_locks[id(websocket)] = asyncio.Lock()
         self.active_connections.append(websocket)
-        logger.info(f"[LiveSOC] New client connected. Total active clients: {len(self.active_connections)}")
+        logger.info(
+            f"[LiveSOC] New client connected. Total active clients: {len(self.active_connections)}"
+        )
 
         # Start periodic metrics broadcast if not already running
         if self._metrics_task is None or self._metrics_task.done():
@@ -66,9 +68,10 @@ class LiveSOCService:
         self._send_locks.pop(id(websocket), None)
 
         if websocket in self.active_connections:
-
             self.active_connections.remove(websocket)
-            logger.info(f"[LiveSOC] Client disconnected. Total active clients: {len(self.active_connections)}")
+            logger.info(
+                f"[LiveSOC] Client disconnected. Total active clients: {len(self.active_connections)}"
+            )
 
         # Stop the periodic metrics broadcast when the last client leaves — no
         # periodic work (and no dashboard analytics recomputation) while there
@@ -98,7 +101,6 @@ class LiveSOCService:
                 disconnected.append(connection)
 
         for connection in disconnected:
-
             self.disconnect(connection)
 
         # After broadcasting an alert, push a lightweight notification_update
@@ -133,7 +135,9 @@ class LiveSOCService:
             # Get all users from the database
             users = storage_manager.get_all_users()
             if not users:
-                logger.warning("[LiveSOC] get_all_users() returned empty — no notifications will be created")
+                logger.warning(
+                    "[LiveSOC] get_all_users() returned empty — no notifications will be created"
+                )
                 return False
 
             created = 0
@@ -144,27 +148,37 @@ class LiveSOCService:
                 # If no database ID, use the shared legacy user ID so notifications are created
                 if not user_id:
                     user_id = LEGACY_SHARED_USER_ID
-                        # Normalize event to ensure it has required fields for notification creation
+                    # Normalize event to ensure it has required fields for notification creation
                 normalized_event = {
                     "event": event.get("event", {}),
                     "detection": event.get("detection", {}),
                     "metadata": event.get("metadata", {}),
                     "ioc": event.get("ioc", {}),
                     "_id": event.get("_id", event.get("id")),
-                    "host": event.get("event", {}).get("host") or event.get("event", {}).get("computer"),
+                    "host": event.get("event", {}).get("host")
+                    or event.get("event", {}).get("computer"),
                     "process_name": event.get("event", {}).get("process_name"),
                     "process_id": event.get("event", {}).get("process_id"),
                     "event_id": event.get("event", {}).get("event_id"),
                     "time": event.get("event", {}).get("time"),
                     "severity": event.get("detection", {}).get("severity"),
-                    "title": event.get("detection", {}).get("detection") or event.get("detection", {}).get("description"),
+                    "title": event.get("detection", {}).get("detection")
+                    or event.get("detection", {}).get("description"),
                 }
                 # Always attempt to create the notification; even if storage_manager returns None/False,
                 # the write is still queued and will be persisted. We count it as created since we queued it.
-                storage_manager.create_notification(user_id, normalized_event, event.get("metadata", {}).get("fingerprint"))
+                storage_manager.create_notification(
+                    user_id,
+                    normalized_event,
+                    event.get("metadata", {}).get("fingerprint"),
+                )
                 created += 1
 
-            logger.info("[LiveSOC] Created %d notification(s) for %d user(s)", created, len(users))
+            logger.info(
+                "[LiveSOC] Created %d notification(s) for %d user(s)",
+                created,
+                len(users),
+            )
 
             # Flush the write queue so notifications are committed to SQLite
             # BEFORE the notification_update frame reaches the frontend.
@@ -227,11 +241,8 @@ class LiveSOCService:
     def stats(self):
 
         return {
-
             "connected_clients": len(self.active_connections),
-
-            "status": "Live" if len(self.active_connections) > 0 else "Standby"
-
+            "status": "Live" if len(self.active_connections) > 0 else "Standby",
         }
 
     async def _periodic_metrics_broadcast(self):
@@ -242,36 +253,46 @@ class LiveSOCService:
                     # Get current analytics snapshot from pre-imported module
                     try:
                         dashboard_data = analytics_engine.dashboard()
-                        
+
                         metrics_snapshot = {
                             "type": "dashboard_stats",
                             "data": {
                                 # Canonical totals from backend database - frontend syncs to these every 2s
-                                "totalEvents": dashboard_data.get("summary", {}).get("total_events", 0),
+                                "totalEvents": dashboard_data.get("summary", {}).get(
+                                    "total_events", 0
+                                ),
                                 "highSeverity": dashboard_data.get("summary", {}).get("high", 0),
                                 "critical": dashboard_data.get("summary", {}).get("critical", 0),
                                 "medium": dashboard_data.get("summary", {}).get("medium", 0),
                                 "low": dashboard_data.get("summary", {}).get("low", 0),
-                                "informational": dashboard_data.get("summary", {}).get("informational", 0),
+                                "informational": dashboard_data.get("summary", {}).get(
+                                    "informational", 0
+                                ),
                                 "windowsHosts": dashboard_data.get("summary", {}).get("hosts", 0),
                                 "eventsPerSec": dashboard_data.get("summary", {}).get("eps", 0),
-                                "severityDistribution": dashboard_data.get("severity_distribution", []),
-                                "trendData": dashboard_data.get("cyber_threat_horizon", {}).get("data", []),
+                                "severityDistribution": dashboard_data.get(
+                                    "severity_distribution", []
+                                ),
+                                "trendData": dashboard_data.get("cyber_threat_horizon", {}).get(
+                                    "data", []
+                                ),
                                 "topHosts": dashboard_data.get("top_hosts", []),
                                 "collector": dashboard_data.get("collector_status", {}),
-                                "recentCriticalAlerts": dashboard_data.get("recent_critical_alerts", []),
+                                "recentCriticalAlerts": dashboard_data.get(
+                                    "recent_critical_alerts", []
+                                ),
                                 # Live sequence watermark: lets clients detect
                                 # missed events (server ahead of them) and run
                                 # catch-up instead of polling.
                                 "currentSeq": dashboard_data.get("current_seq", 0),
-                                "timestamp": time.time()
-                            }
+                                "timestamp": time.time(),
+                            },
                         }
-                        
+
                         await self.broadcast(metrics_snapshot)
                     except Exception as e:
                         logger.warning("[LiveSOC] Metrics broadcast error: %s", e)
-                
+
                 await asyncio.sleep(self._metrics_interval)
             except asyncio.CancelledError:
                 break

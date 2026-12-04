@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio pytest-cov ruff mypy
+
+      - name: Run Ruff (lint)
+        run: ruff check .
+
+      - name: Run Ruff (format check)
+        run: ruff format --check .
+
+      - name: Run MyPy (type check)
+        run: mypy app --ignore-missing-imports
+
+      - name: Run Tests with Coverage
+        run: |
+          pytest -v --cov=app --cov-report=xml --cov-report=term-missing
+        env:
+          # Required environment variables for tests
+          ADMIN_USERNAME: "test_admin"
+          ADMIN_PASSWORD_HASH: "pbkdf2_sha256$600000$salt$hash"
+          ANALYST_USERNAME: "test_analyst"
+          ANALYST_PASSWORD_HASH: "pbkdf2_sha256$600000$salt$hash"
+          SECRET_KEY: "ci-only-strong-secret-key-0123456789abcdef-0123456789abcdef"
+          ALGORITHM: "HS256"
+          ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+          DATABASE_URL: "sqlite:///test.db"
+          SMTP_HOST: "smtp.example.com"
+          SMTP_PORT: "587"
+          SMTP_USERNAME: ""
+          SMTP_PASSWORD: ""
+          CORS_ORIGINS: "http://localhost:5173"
+          LOGIN_MAX_ATTEMPTS: "5"
+          LOGIN_WINDOW_MINUTES: "15"
+          LOGIN_LOCKOUT_MINUTES: "30"
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          files: ./backend/coverage.xml
+          flags: unittests
+          name: codecov-umbrella
+          fail_ci_if_error: false
+
+  # Windows-specific tests (run on Windows runner)
+  test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio pytest-cov
+
+      - name: Run Tests (Windows-specific)
+        run: |
+          pytest -v --ignore=test_collector_reliability.py --ignore=test_reader.py
+        env:
+          ADMIN_USERNAME: "test_admin"
+          ADMIN_PASSWORD_HASH: "pbkdf2_sha256$600000$salt$hash"
+          ANALYST_USERNAME: "test_analyst"
+          ANALYST_PASSWORD_HASH: "pbkdf2_sha256$600000$salt$hash"
+          SECRET_KEY: "ci-only-strong-secret-key-0123456789abcdef-0123456789abcdef"
+          ALGORITHM: "HS256"
+          ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+          DATABASE_URL: "sqlite:///test.db"
+          SMTP_HOST: "smtp.example.com"
+          SMTP_PORT: "587"
+          SMTP_USERNAME: ""
+          SMTP_PASSWORD: ""
+          CORS_ORIGINS: "http://localhost:5173"
+          LOGIN_MAX_ATTEMPTS: "5"
+          LOGIN_WINDOW_MINUTES: "15"
+          LOGIN_LOCKOUT_MINUTES: "30"
+
+  # Security scan
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Bandit security scan
+        run: |
+          pip install bandit
+          bandit -r backend/app -lll -f json -o backend/bandit-report.json
+
+      - name: Upload Bandit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-report
+          path: backend/bandit-report.json
+
+  # Frontend lint and build
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Build frontend
+        run: npm run build

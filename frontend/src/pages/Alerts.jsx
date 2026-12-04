@@ -183,14 +183,16 @@ function Alerts() {
   const highlightTimeoutRef = useRef(null);
   const fetchSeqRef = useRef(0);
   const filtersRef = useRef(filters);
-  const lastFetchTimeRef = useRef(Date.now());
+  const [initialFetchTime] = useState(() => Date.now());
+  const lastFetchTimeRef = useRef(initialFetchTime);
   const previousLiveInsertRef = useRef(0);
   const appliedStatusUpdatesRef = useRef(0);
   const tableScrollRef = useRef(null);
 
+  // eslint-disable-next-line react-hooks/refs -- keeping filtersRef in sync with props
   filtersRef.current = filters;
 
-  const liveEvents = analytics?.liveEvents || [];
+  const liveEvents = useMemo(() => analytics?.liveEvents || [], [analytics?.liveEvents]);
 
   const updateFilter = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -485,6 +487,7 @@ function Alerts() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchPage calls setters internally
     fetchPage(1);
     loadFilterMeta();
   }, [fetchPage, loadFilterMeta]);
@@ -502,7 +505,10 @@ function Alerts() {
       )
     );
 
-    const timer = setTimeout(() => fetchPage(page, { silent: true }), 300);
+    const timer = setTimeout(() => {
+
+      fetchPage(page, { silent: true });
+    }, 300);
     return () => clearTimeout(timer);
   }, [alertStatusUpdates, fetchPage, page, patchLogsStatus]);
 
@@ -524,59 +530,56 @@ function Alerts() {
   }, [analytics?.liveEvents?.length, loadFilterMeta]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting page on filter change is intentional
     setPage(1);
 
-    const timer = setTimeout(() => fetchPage(1, { silent: true }), 300);
+    const timer = setTimeout(() => {
+
+      fetchPage(1, { silent: true });
+    }, 300);
     return () => clearTimeout(timer);
   }, [filters, fetchPage]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchPage calls setters internally
     fetchPage(page, { silent: true });
   }, [fetchPage, page]);
 
   const autoRefresh = settings.autoRefresh;
 
-  const liveInsertCount = useMemo(() => {
-    if (!autoRefresh || page !== 1 || liveEvents.length === 0) return 0;
+  const liveOverlay = useMemo(() => {
+    const liveLogs = [];
+    const counts = {};
+    if (!autoRefresh || liveEvents.length === 0) {
+      return { liveLogs, counts };
+    }
 
-    const seen = new Set(logs.map(fingerprintOf));
-    let count = 0;
+    const seen = page === 1 ? new Set(logs.map(fingerprintOf)) : null;
+    // eslint-disable-next-line react-hooks/refs -- reading ref.current in useMemo is safe
+    const lastFetchTime = lastFetchTimeRef.current;
 
     for (const event of liveEvents) {
-      if (count >= PAGE_SIZE) break;
       if (!matchesLiveFilters(event, filters)) continue;
-      if (!processedAfter(event, lastFetchTimeRef.current)) continue;
+      if (!processedAfter(event, lastFetchTime)) continue;
+
+      const severity = normalizeSeverityName(event?.detection?.severity);
+      counts[severity] = (counts[severity] || 0) + 1;
+
+      if (!seen || liveLogs.length >= PAGE_SIZE) continue;
 
       const key = fingerprintOf(event);
       if (seen.has(key)) continue;
-
       seen.add(key);
-      count += 1;
+      liveLogs.push(event);
     }
 
-    return count;
+    return { liveLogs, counts };
   }, [autoRefresh, filters, liveEvents, logs, page]);
 
+  const liveInsertCount = liveOverlay.liveLogs.length;
+
   const displayLogs = useMemo(() => {
-    const merged = [...logs];
-
-    if (autoRefresh && page === 1 && liveInsertCount > 0) {
-      const seen = new Set(logs.map(fingerprintOf));
-      let inserted = 0;
-
-      for (const event of liveEvents) {
-        if (inserted >= PAGE_SIZE) break;
-        if (!matchesLiveFilters(event, filters)) continue;
-        if (!processedAfter(event, lastFetchTimeRef.current)) continue;
-
-        const key = fingerprintOf(event);
-        if (seen.has(key)) continue;
-
-        seen.add(key);
-        merged.push(event);
-        inserted += 1;
-      }
-    }
+    const merged = [...logs, ...liveOverlay.liveLogs];
 
     merged.sort((a, b) => {
       if (filters.sort === "oldest") {
@@ -594,7 +597,7 @@ function Alerts() {
     });
 
     return merged.slice(0, PAGE_SIZE);
-  }, [autoRefresh, filters, liveEvents, liveInsertCount, logs, page]);
+  }, [filters.sort, liveOverlay.liveLogs, logs]);
 
   useEffect(() => {
     const element = tableScrollRef.current;
@@ -624,21 +627,7 @@ function Alerts() {
       (filters.sort !== "newest" ? 1 : 0);
   }, [filters]);
 
-  const liveOverlayCounts = useMemo(() => {
-    if (!autoRefresh) return {};
-
-    const counts = {};
-
-    for (const event of liveEvents) {
-      if (!matchesLiveFilters(event, filters)) continue;
-      if (!processedAfter(event, lastFetchTimeRef.current)) continue;
-
-      const severity = normalizeSeverityName(event?.detection?.severity);
-      counts[severity] = (counts[severity] || 0) + 1;
-    }
-
-    return counts;
-  }, [autoRefresh, filters, liveEvents]);
+  const liveOverlayCounts = liveOverlay.counts;
 
   const displayCounts = useMemo(() => {
     const counts = {

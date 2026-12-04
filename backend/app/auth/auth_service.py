@@ -7,16 +7,20 @@ Supports both legacy environment-based users and database-backed users.
 
 import hashlib
 import hmac
-import secrets
-import re
 import logging
-from datetime import datetime, timedelta, timezone
+import re
+import secrets
+from datetime import UTC, datetime, timedelta
 
+import pyotp
 from jose import jwt
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Rate limiting: max failed attempts per identifier (and IP) within window
+# Defined in settings: LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MINUTES, LOGIN_LOCKOUT_MINUTES
 
 # PBKDF2-SHA256 password hashing (stdlib only — no extra dependencies).
 # Stored format: pbkdf2_sha256$<iterations>$<salt_hex>$<derived_key_hex>
@@ -56,15 +60,27 @@ def verify_password(password: str, stored_hash: str) -> bool:
 def validate_password_strength(password: str) -> dict:
     """Validate password meets strength requirements."""
     if len(password) < MIN_PASSWORD_LENGTH:
-        return {"valid": False, "error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters."}
+        return {
+            "valid": False,
+            "error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
+        }
     if not re.search(r"[a-z]", password):
-        return {"valid": False, "error": "Password must contain at least one lowercase letter."}
+        return {
+            "valid": False,
+            "error": "Password must contain at least one lowercase letter.",
+        }
     if not re.search(r"[A-Z]", password):
-        return {"valid": False, "error": "Password must contain at least one uppercase letter."}
+        return {
+            "valid": False,
+            "error": "Password must contain at least one uppercase letter.",
+        }
     if not re.search(r"\d", password):
         return {"valid": False, "error": "Password must contain at least one number."}
     if not re.search(r"[@$!%*?&#]", password):
-        return {"valid": False, "error": "Password must contain at least one special character (@$!%*?&#)."}
+        return {
+            "valid": False,
+            "error": "Password must contain at least one special character (@$!%*?&#).",
+        }
     return {"valid": True}
 
 
@@ -98,36 +114,25 @@ class AuthService:
         """Get user from database by email or username."""
         try:
             from app.storage.sqlite_storage import sqlite_storage
+
             # Try email first, then username
             user = sqlite_storage.get_user_by_email(identifier)
             if not user:
                 user = sqlite_storage.get_user_by_username(identifier)
             return user
-        except Exception as e:
+        except OSError as e:  # sqlite3.OperationalError inherits from OSError
             logger.error("[AuthService] Failed to query database: %s", e)
             return None
 
     def authenticate(self, username_or_email: str, password: str):
         """Authenticate a user and return JWT token data."""
-        # SAFE DEBUG LOGGING: No passwords/hashes printed
-        logger.info(f"[AuthService] Login attempt: email/username={username_or_email}")
-        # Check what legacy users exist (safe log - just usernames, no secrets)
+        logger.info("[AuthService] Login attempt")
         legacy_users = self._get_legacy_users()
-        logger.info(f"[AuthService] Legacy usernames configured: {list(legacy_users.keys())}")
-        
-        # Fix: Allow admin@gmail.com to log in as the legacy admin user
+
         legacy_user = legacy_users.get(username_or_email)
-        if not legacy_user and username_or_email == "admin@gmail.com" and "admin" in legacy_users:
-            logger.info(f"[AuthService] Matched admin@gmail.com to legacy 'admin' user")
-            legacy_user = legacy_users["admin"]
-            username_or_email = "admin"
-        else:
-            logger.info(f"[AuthService] Legacy user lookup result: {legacy_user is not None}")
-            
+
         if legacy_user:
-            logger.info(f"[AuthService] Found legacy user, attempting password verification")
             password_valid = verify_password(password, legacy_user["password_hash"])
-            logger.info(f"[AuthService] Password verification result: {password_valid}")
             if password_valid:
                 return self._create_token_response(
                     username_or_email,
@@ -158,18 +163,15 @@ class AuthService:
             # Update last login
             try:
                 from app.storage.sqlite_storage import sqlite_storage
+
                 sqlite_storage.update_user_last_login(db_user["id"])
-            except Exception as e:
+            except OSError as e:
                 logger.error("[AuthService] Failed to update last login: %s", e)
 
             # Username may be NULL for accounts registered by email - fall
             # back to the email address so the JWT subject is always the
             # user's real identity (never a generic placeholder).
-            token_username = (
-                db_user.get("username")
-                or db_user.get("email")
-                or username_or_email
-            )
+            token_username = db_user.get("username") or db_user.get("email") or username_or_email
             return self._create_token_response(
                 token_username,
                 db_user.get("role", "analyst"),
@@ -180,8 +182,14 @@ class AuthService:
 
         return None
 
-    def _create_token_response(self, username: str, role: str, email_verified: bool,
-                                status: str, user_id: str = None):
+    def _create_token_response(
+        self,
+        username: str,
+        role: str,
+        email_verified: bool,
+        status: str,
+        user_id: str | None = None,
+    ):
         """Create JWT token response."""
         if not email_verified or status != "active":
             return None
@@ -191,15 +199,30 @@ class AuthService:
         payload = {
             "sub": str(username or "user"),
             "role": role,
-            "exp": datetime.now(timezone.utc) + expires_delta,
+            "exp": datetime.now(UTC) + expires_delta,
+            "jti": secrets.token_urlsafe(24),
         }
         if user_id:
             payload["user_id"] = user_id
+            from app.storage.sqlite_storage import sqlite_storage
+
+            token_version = sqlite_storage.get_user_token_version(user_id)
+            if token_version is None:
+                return None
+            payload["token_version"] = token_version
 
         token = jwt.encode(
             payload,
             settings.SECRET_KEY,
             algorithm=settings.ALGORITHM,
+        )
+        from app.storage.sqlite_storage import sqlite_storage
+
+        sqlite_storage.create_auth_session(
+            token_id=payload["jti"],
+            user_id=user_id,
+            subject=payload["sub"],
+            expires_at=int((datetime.now(UTC) + expires_delta).timestamp()),
         )
 
         return {
@@ -218,9 +241,167 @@ class AuthService:
                 settings.SECRET_KEY,
                 algorithms=[settings.ALGORITHM],
             )
+            token_id = payload.get("jti")
+            if not token_id:
+                return None
+            from app.storage.sqlite_storage import sqlite_storage
+
+            if sqlite_storage.is_token_revoked(token_id):
+                return None
+            user_id = payload.get("user_id")
+            if user_id:
+                current_version = sqlite_storage.get_user_token_version(user_id)
+                if current_version is None or payload.get("token_version") != current_version:
+                    return None
             return payload
-        except Exception:
+        except jwt.JWTError:
             return None
+
+    def create_admin_mfa_challenge(self, username, user_id, otp_subject):
+        """Create a short-lived signed challenge that is not an access token."""
+        now = datetime.now(UTC)
+        return jwt.encode(
+            {
+                "sub": str(username),
+                "role": "admin",
+                "user_id": user_id,
+                "otp_subject": str(otp_subject),
+                "purpose": "admin_mfa",
+                "exp": now + timedelta(minutes=5),
+            },
+            settings.SECRET_KEY,
+            algorithm=settings.ALGORITHM,
+        )
+
+    def verify_admin_mfa_challenge(self, challenge):
+        try:
+            payload = jwt.decode(
+                challenge,
+                settings.SECRET_KEY,
+                algorithms=[settings.ALGORITHM],
+            )
+            if payload.get("purpose") != "admin_mfa" or payload.get("role") != "admin":
+                return None
+            if not payload.get("sub") or not payload.get("otp_subject"):
+                return None
+            if payload.get("user_id"):
+                from app.storage.sqlite_storage import sqlite_storage
+
+                user = sqlite_storage.get_user_by_id(payload["user_id"])
+                if (
+                    not user
+                    or user.get("role") != "admin"
+                    or user.get("status") != "active"
+                    or not user.get("email_verified")
+                ):
+                    return None
+            elif payload.get("sub") != settings.ADMIN_USERNAME:
+                return None
+            return payload
+        except jwt.JWTError:
+            return None
+
+    def issue_admin_token_after_mfa(self, challenge_payload):
+        user_id = challenge_payload.get("user_id")
+        if user_id:
+            from app.storage.sqlite_storage import sqlite_storage
+
+            user = sqlite_storage.get_user_by_id(user_id)
+            if (
+                not user
+                or user.get("role") != "admin"
+                or user.get("status") != "active"
+                or not user.get("email_verified")
+            ):
+                return None
+            username = user.get("username") or user.get("email") or challenge_payload["sub"]
+            return self._create_token_response(username, "admin", True, "active", user_id=user_id)
+        return self._create_token_response(challenge_payload["sub"], "admin", True, "active")
+
+    def generate_totp_secret(self) -> str:
+        """Generate a random TOTP secret key."""
+        # pyotp requires RFC 4648 base32 material; URL-safe tokens can contain
+        # characters that authenticator apps reject.
+        return pyotp.random_base32(length=32)
+
+    def verify_totp(self, user_id: str, otp: str) -> bool:
+        """Verify a TOTP code against the user's stored secret."""
+        from app.storage.sqlite_storage import sqlite_storage
+
+        user = sqlite_storage.get_user_by_id(user_id)
+        if user is None or not user.get("totp_enabled") or not user.get("totp_secret"):
+            return False
+        try:
+            totp = pyotp.TOTP(user["totp_secret"])
+            if not totp.verify(otp, valid_window=1):
+                return False
+            code_hash = hashlib.sha256(str(otp).encode("utf-8")).hexdigest()
+            from app.storage.sqlite_storage import sqlite_storage
+
+            return sqlite_storage.consume_totp_code(user_id, code_hash)
+        except (ValueError, KeyError):
+            return False
+
+    def verify_totp_setup_code(self, user_id: str, secret: str, otp: str) -> bool:
+        """Verify an enrollment code and persist replay protection."""
+        try:
+            if not pyotp.TOTP(secret).verify(str(otp), valid_window=1):
+                return False
+            code_hash = hashlib.sha256(str(otp).encode("utf-8")).hexdigest()
+            from app.storage.sqlite_storage import sqlite_storage
+
+            return sqlite_storage.consume_totp_code(user_id, code_hash)
+        except (ValueError, KeyError):
+            return False
+
+    def create_totp_challenge(self, username: str, user_id: str) -> str:
+        """Create a short-lived signed challenge for TOTP MFA verification."""
+        now = datetime.now(UTC)
+        return jwt.encode(
+            {
+                "sub": str(username),
+                "role": "user",
+                "user_id": user_id,
+                "purpose": "totp_mfa",
+                "exp": now + timedelta(minutes=5),
+            },
+            settings.SECRET_KEY,
+            algorithm=settings.ALGORITHM,
+        )
+
+    def verify_totp_challenge(self, challenge: str):
+        """Verify a TOTP MFA challenge token."""
+        try:
+            payload = jwt.decode(
+                challenge,
+                settings.SECRET_KEY,
+                algorithms=[settings.ALGORITHM],
+            )
+            if payload.get("purpose") != "totp_mfa" or payload.get("role") != "user":
+                return None
+            if not payload.get("sub") or not payload.get("user_id"):
+                return None
+            from app.storage.sqlite_storage import sqlite_storage
+
+            user = sqlite_storage.get_user_by_id(payload["user_id"])
+            if not user or user.get("status") != "active" or not user.get("email_verified"):
+                return None
+            return payload
+        except jwt.JWTError:
+            return None
+
+    def issue_totp_token_after_mfa(self, challenge_payload):
+        """Issue access token after successful TOTP verification."""
+        user_id = challenge_payload.get("user_id")
+        from app.storage.sqlite_storage import sqlite_storage
+
+        user = sqlite_storage.get_user_by_id(user_id)
+        if not user or user.get("status") != "active" or not user.get("email_verified"):
+            return None
+        username = user.get("username") or user.get("email") or challenge_payload["sub"]
+        return self._create_token_response(
+            username, user.get("role", "analyst"), True, "active", user_id=user_id
+        )
 
 
 auth_service = AuthService()
