@@ -1,6 +1,7 @@
 try:
     import win32evtlog
     import win32evtlogutil
+
     HAS_WIN32 = True
 except ImportError:
     win32evtlog = None

@@ -17,6 +17,7 @@ helper — the existing collector code is preserved untouched.
 
 try:
     import win32evtlog
+
     HAS_WIN32 = True
 except ImportError:
     win32evtlog = None

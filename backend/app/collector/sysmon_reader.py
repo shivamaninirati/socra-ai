@@ -1,6 +1,7 @@
 try:
     import win32evtlog
     import win32evtlogutil
+
     HAS_WIN32 = True
     EVT_QUERY_FLAGS = (
         win32evtlog.EvtQueryChannelPath
