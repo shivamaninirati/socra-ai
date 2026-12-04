@@ -1,29 +1,17 @@
-import win32evtlog
-import win32evtlogutil
-
-# _win32evtlog.EvtQuery signature (pywin32): (query, flags)
-#  - query: channel path string, e.g. "Microsoft-Windows-Sysmon/Operational"
-#  - flags: OR of EvtQuery* direction/path constants
-#
-# WARNING: On some pywin32 builds, calling EvtNext()/EvtRender() on a
-# query handle segfaults (exit 139). We therefore use EvtQuery ONLY for
-# the availability probe in is_available() — the actual event reading
-# path stays on the legacy OpenEventLog/ReadEventLog API.
-#
-# CRITICAL: the legacy OpenEventLog API silently falls back to the
-# Application log when asked for an unknown channel name. Calling
-# OpenEventLog(None, "Microsoft-Windows-Sysmon/Operational") returns
-# a handle that reads Application records, not Sysmon records — a false
-# positive that would mislabel Application events as Sysmon events.
-# The modern EvtQuery API does NOT lie: it raises error(5, "Access is
-# denied") when the channel ACL denies the caller, which is the honest
-# outcome on a non-elevated process.
-
-EVT_QUERY_FLAGS = (
-    win32evtlog.EvtQueryChannelPath
-    | win32evtlog.EvtQueryReverseDirection
-    | win32evtlog.EvtQueryTolerateQueryErrors
-)
+try:
+    import win32evtlog
+    import win32evtlogutil
+    HAS_WIN32 = True
+    EVT_QUERY_FLAGS = (
+        win32evtlog.EvtQueryChannelPath
+        | win32evtlog.EvtQueryReverseDirection
+        | win32evtlog.EvtQueryTolerateQueryErrors
+    )
+except ImportError:
+    win32evtlog = None
+    win32evtlogutil = None
+    HAS_WIN32 = False
+    EVT_QUERY_FLAGS = 0
 
 
 class SysmonReader:
@@ -63,19 +51,9 @@ class SysmonReader:
         self.last_error = None
 
     def is_available(self):
-        """Probe the Sysmon channel without reading any events.
-
-        Uses the modern EvtQuery API (not the legacy OpenEventLog API)
-        because OpenEventLog silently falls back to the Application log
-        when asked for an unknown channel — returning a "success" handle
-        that actually reads Application records, not Sysmon records.
-        EvtQuery is honest: it raises error(5) "Access is denied" when
-        the channel ACL denies this process.
-
-        Returns (ok, detail): ok is True when the channel exists and the
-        caller has read access. Never raises — a missing/unavailable
-        channel is a normal, optional condition, not a collector failure.
-        """
+        """Probe the Sysmon channel without reading any events."""
+        if not HAS_WIN32:
+            return False, "Windows event logs not available on this platform"
         try:
             win32evtlog.EvtQuery(self.channel, EVT_QUERY_FLAGS)
             return True, None
@@ -103,6 +81,8 @@ class SysmonReader:
             return ""
 
     def read_latest(self, limit=100):
+        if not HAS_WIN32:
+            return []
 
         events = []
 

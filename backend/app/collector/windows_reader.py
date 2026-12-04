@@ -1,5 +1,11 @@
-import win32evtlog
-import win32evtlogutil
+try:
+    import win32evtlog
+    import win32evtlogutil
+    HAS_WIN32 = True
+except ImportError:
+    win32evtlog = None
+    win32evtlogutil = None
+    HAS_WIN32 = False
 
 from app.core.config import settings
 
@@ -31,6 +37,8 @@ class WindowsEventReader:
         print(f"[Windows Reader] Initialized for channels: {self.channels}")
 
     def _read_channel(self, channel, limit):
+        if not HAS_WIN32:
+            return []
 
         events = []
 
