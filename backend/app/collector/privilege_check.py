@@ -33,3 +33,13 @@ def security_log_access():
     """Probe access to the Windows Security Event Log channel."""
     if not HAS_WIN32:
         return False, "Windows event logs not available on this platform"
+
+    try:
+        handle = win32evtlog.OpenEventLog(None, "Security")
+        win32evtlog.CloseEventLog(handle)
+        return True, "Security Event Log accessible"
+    except Exception as e:
+        error_code = getattr(e, "winerror", None) or getattr(e, "args", [None])[0]
+        if error_code == ERROR_PRIVILEGE_NOT_HELD:
+            return False, PRIVILEGE_ERROR_MESSAGE
+        return False, f"Security Event Log error: {e}"
